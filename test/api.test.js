@@ -1,0 +1,116 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../src/server.js';
+import { checkUser } from '../src/rules.js';
+import { DEFAULT_RULES } from '../src/db.js';
+import { addDays, mondayOf } from '../src/util.js';
+
+const week = addDays(mondayOf(new Date().toISOString().slice(0, 10)), 7);
+
+function client(base) {
+  let cookie = '';
+  return async (method, url, body) => {
+    const r = await fetch(base + url, {
+      method, headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'planning', cookie },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const sc = r.headers.get('set-cookie');
+    if (sc) cookie = sc.split(';')[0];
+    const ct = r.headers.get('content-type') || '';
+    return { status: r.status, body: ct.includes('json') ? await r.json() : await r.text() };
+  };
+}
+
+test('règles : repos quotidien, amplitude, durée max, repos hebdo', () => {
+  const mk = (id, s, e, b = 0) => ({ id, start: s, end: e, break_minutes: b });
+  const shifts = [
+    mk(1, `${week}T14:00`, `${week}T23:00`, 30),
+    mk(2, `${addDays(week, 1)}T06:00`, `${addDays(week, 1)}T12:00`),
+    mk(3, `${addDays(week, 2)}T06:00`, `${addDays(week, 2)}T20:00`, 60),
+  ];
+  const a = checkUser(shifts, { rules: DEFAULT_RULES, contractHours: 35, from: week, to: addDays(week, 6) });
+  const codes = a.map((x) => x.code);
+  assert.ok(codes.includes('daily_rest'));
+  assert.ok(codes.includes('amplitude'));
+  assert.ok(codes.includes('daily_max'));
+  const seven = Array.from({ length: 7 }, (_, i) => mk(10 + i, `${addDays(week, i)}T09:00`, `${addDays(week, i)}T15:00`));
+  const b = checkUser(seven, { rules: DEFAULT_RULES, contractHours: 35, from: week, to: addDays(week, 6) }).map((x) => x.code);
+  assert.ok(b.includes('consecutive'));
+  assert.ok(b.includes('weekly_rest'));
+  assert.ok(b.includes('over_contract'));
+});
+
+test('parcours complet API', async () => {
+  const { app } = createApp({ dbFile: ':memory:' });
+  const srv = app.listen(0);
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const api = client(base);
+    assert.equal((await api('GET', '/api/setup-status')).body.needsSetup, true);
+    assert.equal((await api('POST', '/api/setup', { name: 'Admin', email: 'a@x.fr', password: 'motdepasse', orgName: 'Test', demo: true })).status, 200);
+    // CSRF
+    const raw = await fetch(base + '/api/logout', { method: 'POST' });
+    assert.equal(raw.status, 403);
+
+    const boot = (await api('GET', '/api/bootstrap')).body;
+    assert.equal(boot.sites.length, 2);
+    const site = boot.sites.find((s) => s.name === 'Boutique Centre').id;
+
+    const gen = (await api('POST', '/api/planning/generate', { site_id: site, week })).body;
+    assert.ok(gen.created > 10, JSON.stringify(gen));
+    let p = (await api('GET', `/api/planning?site=${site}&week=${week}`)).body;
+    assert.equal(p.shifts.length, gen.created);
+    const errors = p.alerts.filter((a) => a.severity === 'error');
+    assert.equal(errors.length, 0, JSON.stringify(errors));
+    // Mercredi : Hugo indisponible -> ne doit pas être planifié
+    const hugo = boot.users.find((u) => u.name === 'Hugo Durand').id;
+    assert.ok(!p.shifts.some((s) => s.user_id === hugo && s.date === addDays(week, 2)));
+
+    // Créer un créneau en violation (repos quotidien)
+    const lucas = boot.users.find((u) => u.name === 'Lucas Bernard').id;
+    await api('POST', '/api/shifts', { site_id: site, user_id: lucas, date: addDays(week, 6), start_time: '18:00', end_time: '23:30' });
+    await api('POST', '/api/shifts', { site_id: site, user_id: lucas, date: addDays(week, 6), start_time: '20:00', end_time: '22:00' });
+    p = (await api('GET', `/api/planning?site=${site}&week=${week}`)).body;
+    assert.ok(p.alerts.some((a) => a.code === 'overlap' && a.user_id === lucas));
+
+    // Modèle + application
+    const t = (await api('POST', '/api/templates', { site_id: site, week, name: 'Semaine type' })).body;
+    assert.ok(t.count > 0);
+    const w2 = addDays(week, 7);
+    await api('POST', `/api/templates/${t.id}/apply`, { site_id: site, week: w2 });
+    assert.equal((await api('GET', `/api/planning?site=${site}&week=${w2}`)).body.shifts.length, t.count);
+
+    // Publication + vue salarié + échange
+    assert.ok((await api('POST', '/api/planning/publish', { site_id: site, week })).body.published > 0);
+    const emp = client(base);
+    assert.equal((await emp('POST', '/api/login', { email: 'lucas.bernard@demo.fr', password: 'demo1234' })).status, 200);
+    const mine = (await emp('GET', `/api/my/shifts?from=${week}&to=${addDays(week, 6)}`)).body.shifts;
+    assert.ok(mine.length > 0);
+    assert.equal((await emp('GET', `/api/planning?site=${site}&week=${week}`)).status, 403);
+    assert.equal((await emp('POST', '/api/swaps', { shift_id: mine[0].id, message: 'Qui peut ?' })).status, 200);
+    const chloe = client(base);
+    await chloe('POST', '/api/login', { email: 'chloe.simon@demo.fr', password: 'demo1234' });
+    const sw = (await chloe('GET', '/api/swaps')).body.find((x) => x.shift_id === mine[0].id);
+    assert.ok(sw);
+    assert.equal((await chloe('POST', `/api/swaps/${sw.id}/accept`)).status, 200);
+    assert.equal((await api('POST', `/api/swaps/${sw.id}/decide`, { status: 'approved' })).status, 200);
+    p = (await api('GET', `/api/planning?site=${site}&week=${week}`)).body;
+    assert.equal(p.shifts.find((s) => s.id === mine[0].id).user_id, sw && boot.users.find((u) => u.name === 'Chloé Simon').id);
+
+    // Congés
+    assert.equal((await emp('POST', '/api/leaves', { type: 'Congés payés', start_date: w2, end_date: addDays(w2, 2) })).body.status, 'pending');
+    const lv = (await api('GET', '/api/leaves')).body.leaves.find((l) => l.user_id === lucas);
+    await api('POST', `/api/leaves/${lv.id}/decide`, { status: 'approved' });
+    p = (await api('GET', `/api/planning?site=${site}&week=${w2}`)).body;
+    if (p.shifts.some((s) => s.user_id === lucas && s.date <= addDays(w2, 2))) assert.ok(p.alerts.some((a) => a.code === 'leave'));
+
+    // Export & iCal
+    const csv = await api('GET', `/api/planning/export.csv?site=${site}&week=${week}`);
+    assert.ok(csv.body.includes('Salarié'));
+    const me = (await emp('GET', '/api/me')).body.user;
+    const ics = await fetch(`${base}/ical/${me.ical_token}.ics`).then((r) => r.text());
+    assert.ok(ics.includes('BEGIN:VCALENDAR'));
+  } finally {
+    srv.close();
+  }
+});
