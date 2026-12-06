@@ -149,3 +149,13 @@ npm test       # tests du moteur de règles et de l'API
 
 Structure : `src/server.js` (API Express), `src/rules.js` (contrôles légaux), `src/planning.js` (couverture, génération
 automatique), `src/db.js` (schéma SQLite), `public/` (interface, JavaScript natif sans étape de build).
+
+### Installation sur le serveur (script)
+
+Sur le VPS, en root :
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hellone/plan-me/main/install.sh | bash
+```
+
+Le script vérifie Docker et le réseau `n8n_default`, clone (ou met à jour) le projet dans `/opt/plan-me`, lance `docker-compose.traefik.yml`, puis contrôle `https://courtside-basket.fr/planning/api/health`. Si le site Courtside change de comportement, il retire plan-me automatiquement. Relancer la même commande met l'application à jour.
