@@ -32,7 +32,7 @@ async function api(method, url, body) {
   });
   let data = null;
   try { data = await r.json(); } catch { /* vide */ }
-  if (r.status === 401 && !url.startsWith('/api/login') && !url.startsWith('/api/me/password')) { state.me = null; render(); throw new Error('Session expirée.'); }
+  if (r.status === 401 && !url.startsWith('api/login') && !url.startsWith('api/me/password')) { state.me = null; render(); throw new Error('Session expirée.'); }
   if (!r.ok) throw new Error(data?.error || `Erreur ${r.status}`);
   return data;
 }
@@ -95,12 +95,12 @@ const userName = (id) => userById(id)?.name || 'À pourvoir';
 const posOptions = (sel) => `<option value="">— Aucun —</option>` + state.ref.positions.map((p) => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
 
 async function loadRef() {
-  state.ref = await api('GET', '/api/bootstrap');
+  state.ref = await api('GET', 'api/bootstrap');
   const allowed = isManager() ? state.managed : state.me.site_ids;
   if (!allowed.includes(state.siteId)) state.siteId = allowed[0] || null;
 }
 async function loadCounters() {
-  try { state.counters = await api('GET', '/api/counters'); } catch { /* ignore */ }
+  try { state.counters = await api('GET', 'api/counters'); } catch { /* ignore */ }
   const b = $('#req-badge');
   if (b) { b.textContent = state.counters.requests; b.classList.toggle('hidden', !state.counters.requests); }
 }
@@ -110,7 +110,7 @@ let es = null;
 let reloadTimer = null;
 function connectEvents() {
   es?.close();
-  es = new EventSource('/api/events');
+  es = new EventSource('api/events');
   es.onmessage = (e) => {
     const ev = JSON.parse(e.data);
     clearTimeout(reloadTimer);
@@ -133,10 +133,10 @@ window.addEventListener('hashchange', () => { $('.sidebar')?.classList.remove('o
 
 async function start() {
   try {
-    const st = await api('GET', '/api/setup-status');
+    const st = await api('GET', 'api/setup-status');
     state.orgName = st.orgName;
     if (st.needsSetup) return renderSetup();
-    const me = await api('GET', '/api/me');
+    const me = await api('GET', 'api/me');
     state.me = me.user; state.managed = me.managed_site_ids; state.orgName = me.orgName;
     await loadRef();
     connectEvents();
@@ -158,7 +158,7 @@ function render() {
     <div class="topbar-mobile"><button id="menu-btn" aria-label="Menu">☰</button><strong>${esc(state.orgName)}</strong></div>
     <div class="layout">
       <nav class="sidebar">
-        <div class="org"><img src="/icon.svg" alt="">${esc(state.orgName)}</div>
+        <div class="org"><img src="icon.svg" alt="">${esc(state.orgName)}</div>
         ${isManager() ? `<div class="section">Gestion</div>
           ${link('planning', '🗓️ Planning')}
           ${link('besoins', '📊 Besoins')}
@@ -178,7 +178,7 @@ function render() {
       <main class="main" id="view"></main>
     </div>`;
   $('#menu-btn').onclick = () => $('.sidebar').classList.toggle('open');
-  $('#logout').onclick = run(async () => { await api('POST', '/api/logout'); es?.close(); state.me = null; location.hash = ''; renderLogin(); });
+  $('#logout').onclick = run(async () => { await api('POST', 'api/logout'); es?.close(); state.me = null; location.hash = ''; renderLogin(); });
   renderView();
 }
 
@@ -204,7 +204,7 @@ function renderLogin() {
     <button class="primary" style="width:100%;justify-content:center">Se connecter</button></form></div>`;
   $('#login').onsubmit = run(async (e) => {
     e.preventDefault();
-    await api('POST', '/api/login', Object.fromEntries(new FormData(e.target)));
+    await api('POST', 'api/login', Object.fromEntries(new FormData(e.target)));
     start();
   });
 }
@@ -222,7 +222,7 @@ function renderSetup() {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(e.target));
     d.demo = !!d.demo;
-    await api('POST', '/api/setup', d);
+    await api('POST', 'api/setup', d);
     start();
   });
 }
@@ -291,22 +291,22 @@ async function viewPlanning(v) {
   $('#tpl', v).onclick = run(templatesModal);
   $('#copy-prev', v).onclick = run(async () => {
     if (!await confirmBox('Copier tous les créneaux de la semaine précédente dans cette semaine (en brouillon) ?', 'Copier')) return;
-    const r = await api('POST', '/api/planning/copy-week', { site_id: state.siteId, from: addDays(state.week, -7), to: state.week });
+    const r = await api('POST', 'api/planning/copy-week', { site_id: state.siteId, from: addDays(state.week, -7), to: state.week });
     toast(`${r.copied} créneau(x) copié(s).`); refreshPlanning();
   });
   $('#clear', v).onclick = run(async () => {
     if (!await confirmBox('Supprimer tous les créneaux non publiés de cette semaine ?', 'Supprimer', true)) return;
-    const r = await api('POST', '/api/planning/clear', { site_id: state.siteId, week: state.week, onlyDrafts: true });
+    const r = await api('POST', 'api/planning/clear', { site_id: state.siteId, week: state.week, onlyDrafts: true });
     toast(`${r.deleted} créneau(x) supprimé(s).`); refreshPlanning();
   });
-  $('#csv', v).href = `/api/planning/export.csv?site=${state.siteId}&week=${state.week}`;
+  $('#csv', v).href = `api/planning/export.csv?site=${state.siteId}&week=${state.week}`;
   $('#print', v).onclick = () => window.print();
   $('#publish', v).onclick = run(async () => {
     const drafts = state.planning.shifts.filter((s) => !s.published).length;
     const errs = state.planning.alerts.filter((a) => a.severity === 'error').length;
     if (!drafts) return toast('Rien à publier : tout est déjà publié.');
     if (!await confirmBox(`Publier ${drafts} créneau(x) ? Les salariés les verront dans leur planning.${errs ? ` Attention : ${errs} infraction(s) restent signalées.` : ''}`, 'Publier')) return;
-    const r = await api('POST', '/api/planning/publish', { site_id: state.siteId, week: state.week });
+    const r = await api('POST', 'api/planning/publish', { site_id: state.siteId, week: state.week });
     toast(`${r.published} créneau(x) publié(s).`); refreshPlanning();
   });
   await refreshPlanning();
@@ -314,7 +314,7 @@ async function viewPlanning(v) {
 
 async function refreshPlanning() {
   if (!state.siteId) return;
-  state.planning = await api('GET', `/api/planning?site=${state.siteId}&week=${state.week}`);
+  state.planning = await api('GET', `api/planning?site=${state.siteId}&week=${state.week}`);
   drawPlanning();
 }
 
@@ -460,8 +460,8 @@ function bindGrid(grid) {
     const copy = e.ctrlKey || e.altKey || e.metaKey;
     if (!copy && s.user_id === user_id && s.date === date) return;
     const body = { site_id: s.site_id, user_id, date, start_time: s.start_time, end_time: s.end_time, break_minutes: s.break_minutes, position_id: s.position_id, note: s.note };
-    if (copy) await api('POST', '/api/shifts', body);
-    else await api('PUT', `/api/shifts/${s.id}`, body);
+    if (copy) await api('POST', 'api/shifts', body);
+    else await api('PUT', `api/shifts/${s.id}`, body);
     await refreshPlanning();
     notifyNewAlerts(user_id, date);
   }));
@@ -521,14 +521,14 @@ async function shiftModal(s = {}) {
       ['date', 'start_time', 'end_time', 'break_minutes'].forEach((n) => f[n].addEventListener('input', upd));
       upd();
       $('#del-shift', f)?.addEventListener('click', run(async () => {
-        await api('DELETE', `/api/shifts/${s.id}`);
+        await api('DELETE', `api/shifts/${s.id}`);
         close(null); toast('Créneau supprimé.'); refreshPlanning();
       }));
     },
     onSubmit: async (d) => {
       const body = { ...d, site_id: s.site_id || state.siteId, user_id: d.user_id || null, position_id: d.position_id || null };
-      if (isNew) await api('POST', '/api/shifts', body);
-      else await api('PUT', `/api/shifts/${s.id}`, body);
+      if (isNew) await api('POST', 'api/shifts', body);
+      else await api('PUT', `api/shifts/${s.id}`, body);
       return true;
     },
   });
@@ -545,7 +545,7 @@ async function generateModal() {
       selon leurs postes, contrats, disponibilités, congés et les règles légales configurées. Les créneaux sont créés en <b>brouillon</b>.</p>
       <div class="checks"><label><input type="checkbox" name="replaceDrafts"> Remplacer les brouillons existants de la semaine</label></div>`,
     submit: 'Générer',
-    onSubmit: (d) => api('POST', '/api/planning/generate', { site_id: state.siteId, week: state.week, replaceDrafts: d.replaceDrafts }),
+    onSubmit: (d) => api('POST', 'api/planning/generate', { site_id: state.siteId, week: state.week, replaceDrafts: d.replaceDrafts }),
   });
   if (!r) return;
   await refreshPlanning();
@@ -560,7 +560,7 @@ async function generateModal() {
 }
 
 async function templatesModal() {
-  const list = await api('GET', '/api/templates');
+  const list = await api('GET', 'api/templates');
   await modal({
     title: 'Modèles de semaine', submit: '', wide: true,
     body: `<h3 style="margin-top:0">Enregistrer la semaine affichée comme modèle</h3>
@@ -574,15 +574,15 @@ async function templatesModal() {
       $('#tpl-save', f).onclick = run(async () => {
         const name = $('#tpl-name', f).value.trim();
         if (!name) return toast('Donnez un nom au modèle.', 'error');
-        const r = await api('POST', '/api/templates', { site_id: state.siteId, week: state.week, name });
+        const r = await api('POST', 'api/templates', { site_id: state.siteId, week: state.week, name });
         toast(`Modèle enregistré (${r.count} créneaux).`); close(null);
       });
       $$('[data-apply]', f).forEach((b) => b.onclick = run(async () => {
-        const r = await api('POST', `/api/templates/${b.dataset.apply}/apply`, { site_id: state.siteId, week: state.week, withAssignees: $('#tpl-assign', f).checked });
+        const r = await api('POST', `api/templates/${b.dataset.apply}/apply`, { site_id: state.siteId, week: state.week, withAssignees: $('#tpl-assign', f).checked });
         toast(`${r.applied} créneau(x) ajouté(s) en brouillon.`); close(null); refreshPlanning();
       }));
       $$('[data-del]', f).forEach((b) => b.onclick = run(async () => {
-        await api('DELETE', `/api/templates/${b.dataset.del}`); close(null); templatesModal();
+        await api('DELETE', `api/templates/${b.dataset.del}`); close(null); templatesModal();
       }));
     },
   });
@@ -592,7 +592,7 @@ async function templatesModal() {
 async function viewNeeds(v) {
   const sites = state.ref.sites.filter((s) => state.managed.includes(s.id));
   if (!sites.length) { v.innerHTML = '<div class="card">Aucun site.</div>'; return; }
-  const needs = await api('GET', `/api/needs?site=${state.siteId}`);
+  const needs = await api('GET', `api/needs?site=${state.siteId}`);
   v.innerHTML = `<div class="page-head"><div><h1>Besoins en personnel</h1><div class="muted small">Semaine type : combien de personnes, sur quel poste, à quelles heures. Sert à la génération automatique et au suivi de couverture.</div></div>
     <div class="toolbar">${siteSelect(sites)}<button class="primary" id="add-need">＋ Besoin</button></div></div>
     <div class="card">${needs.length ? `<table class="list responsive"><thead><tr><th>Jour</th><th>Horaires</th><th>Poste</th><th>Pause</th><th>Effectif</th><th></th></tr></thead><tbody>
@@ -613,16 +613,16 @@ async function viewNeeds(v) {
   $('#add-need', v).onclick = run(async () => {
     const r = await modal({ title: 'Nouveau besoin', body: form(), onSubmit: (d) => {
       if (!d.weekdays?.length) throw new Error('Choisissez au moins un jour.');
-      return api('POST', '/api/needs', { ...d, site_id: state.siteId });
+      return api('POST', 'api/needs', { ...d, site_id: state.siteId });
     } });
     if (r) viewNeeds(v);
   });
   $$('[data-edit]', v).forEach((b) => b.onclick = run(async () => {
     const n = needs.find((x) => x.id === Number(b.dataset.edit));
-    const r = await modal({ title: 'Modifier le besoin', body: form(n), onSubmit: (d) => api('PUT', `/api/needs/${n.id}`, d) });
+    const r = await modal({ title: 'Modifier le besoin', body: form(n), onSubmit: (d) => api('PUT', `api/needs/${n.id}`, d) });
     if (r) viewNeeds(v);
   }));
-  $$('[data-del]', v).forEach((b) => b.onclick = run(async () => { await api('DELETE', `/api/needs/${b.dataset.del}`); viewNeeds(v); }));
+  $$('[data-del]', v).forEach((b) => b.onclick = run(async () => { await api('DELETE', `api/needs/${b.dataset.del}`); viewNeeds(v); }));
 }
 
 // ---------- Équipe, sites, postes ----------
@@ -658,17 +658,17 @@ async function viewTeam(v) {
     const siteForm = (s = {}) => `<div class="field"><label>Nom</label><input name="name" value="${esc(s.name || '')}" required></div>
       <div class="field"><label>Adresse</label><input name="address" value="${esc(s.address || '')}"></div>`;
     $('#add-site', body)?.addEventListener('click', run(async () => {
-      const r = await modal({ title: 'Nouveau site', body: siteForm(), onSubmit: (d) => api('POST', '/api/sites', d) });
+      const r = await modal({ title: 'Nouveau site', body: siteForm(), onSubmit: (d) => api('POST', 'api/sites', d) });
       if (r) { await loadMe(); await loadRef(); viewTeam(v); }
     }));
     $$('[data-edit]', body).forEach((b) => b.onclick = run(async () => {
       const s = siteById(Number(b.dataset.edit));
-      const r = await modal({ title: 'Modifier le site', body: siteForm(s), onSubmit: (d) => api('PUT', `/api/sites/${s.id}`, d) });
+      const r = await modal({ title: 'Modifier le site', body: siteForm(s), onSubmit: (d) => api('PUT', `api/sites/${s.id}`, d) });
       if (r) { await loadRef(); viewTeam(v); }
     }));
     $$('[data-del]', body).forEach((b) => b.onclick = run(async () => {
       if (!await confirmBox('Supprimer ce site et TOUS ses créneaux, besoins et modèles ?', 'Supprimer', true)) return;
-      await api('DELETE', `/api/sites/${b.dataset.del}`); await loadMe(); await loadRef(); viewTeam(v);
+      await api('DELETE', `api/sites/${b.dataset.del}`); await loadMe(); await loadRef(); viewTeam(v);
     }));
   }
 
@@ -680,23 +680,23 @@ async function viewTeam(v) {
     const posForm = (p = {}) => `<div class="row"><div class="field" style="flex:1"><label>Nom</label><input name="name" value="${esc(p.name || '')}" required></div>
       <div class="field"><label>Couleur</label><input type="color" name="color" value="${esc(p.color || '#22a06b')}"></div></div>`;
     $('#add-pos', body).onclick = run(async () => {
-      const r = await modal({ title: 'Nouveau poste', body: posForm(), onSubmit: (d) => api('POST', '/api/positions', d) });
+      const r = await modal({ title: 'Nouveau poste', body: posForm(), onSubmit: (d) => api('POST', 'api/positions', d) });
       if (r) { await loadRef(); viewTeam(v); }
     });
     $$('[data-edit]', body).forEach((b) => b.onclick = run(async () => {
       const p = posById(Number(b.dataset.edit));
-      const r = await modal({ title: 'Modifier le poste', body: posForm(p), onSubmit: (d) => api('PUT', `/api/positions/${p.id}`, d) });
+      const r = await modal({ title: 'Modifier le poste', body: posForm(p), onSubmit: (d) => api('PUT', `api/positions/${p.id}`, d) });
       if (r) { await loadRef(); viewTeam(v); }
     }));
     $$('[data-del]', body).forEach((b) => b.onclick = run(async () => {
       if (!await confirmBox('Supprimer ce poste ?', 'Supprimer', true)) return;
-      await api('DELETE', `/api/positions/${b.dataset.del}`); await loadRef(); viewTeam(v);
+      await api('DELETE', `api/positions/${b.dataset.del}`); await loadRef(); viewTeam(v);
     }));
   }
 }
 
 async function loadMe() {
-  const me = await api('GET', '/api/me');
+  const me = await api('GET', 'api/me');
   state.me = me.user; state.managed = me.managed_site_ids;
 }
 
@@ -704,7 +704,7 @@ async function userModal(u = null) {
   const isNew = !u;
   u = u || { role: 'employee', contract_hours: 35, color: '#' + Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0'), site_ids: state.siteId ? [state.siteId] : [], position_ids: [], active: true };
   const sites = state.ref.sites.filter((s) => state.managed.includes(s.id));
-  const avail = isNew ? [] : await api('GET', `/api/availabilities?user=${u.id}`);
+  const avail = isNew ? [] : await api('GET', `api/availabilities?user=${u.id}`);
   const r = await modal({
     title: isNew ? 'Nouveau salarié' : u.name, wide: true,
     body: `<div class="grid2">
@@ -725,15 +725,15 @@ async function userModal(u = null) {
     onOpen: (f, close) => {
       $('#del-user', f)?.addEventListener('click', run(async () => {
         if (!await confirmBox(`Supprimer définitivement ${u.name} ? Ses créneaux passeront « à pourvoir ». Pour conserver l'historique, préférez désactiver le compte.`, 'Supprimer', true)) return;
-        await api('DELETE', `/api/users/${u.id}`); close(null); await loadRef(); renderView();
+        await api('DELETE', `api/users/${u.id}`); close(null); await loadRef(); renderView();
       }));
     },
     onSubmit: async (d) => {
       const body = { ...d, site_ids: (d.site_ids || []).filter(Boolean).map(Number), position_ids: (d.position_ids || []).filter(Boolean).map(Number) };
       if (!isAdmin()) delete body.role;
       if (!body.password) delete body.password;
-      if (isNew) await api('POST', '/api/users', body);
-      else await api('PUT', `/api/users/${u.id}`, body);
+      if (isNew) await api('POST', 'api/users', body);
+      else await api('PUT', `api/users/${u.id}`, body);
     },
   });
   if (r) { await loadRef(); renderView(); }
@@ -741,7 +741,7 @@ async function userModal(u = null) {
 
 // ---------- Demandes (manager) ----------
 async function viewRequests(v) {
-  const [{ leaves, types }, swaps] = await Promise.all([api('GET', '/api/leaves'), api('GET', '/api/swaps')]);
+  const [{ leaves, types }, swaps] = await Promise.all([api('GET', 'api/leaves'), api('GET', 'api/swaps')]);
   const pending = leaves.filter((l) => l.status === 'pending' && (l.user_id !== state.me.id || isAdmin()));
   const toApprove = swaps.filter((w) => w.status === 'accepted' && state.managed.includes(w.site_id));
   v.innerHTML = `<div class="page-head"><h1>Demandes</h1><button class="primary" id="add-leave">＋ Saisir une absence</button></div>
@@ -760,25 +760,25 @@ async function viewRequests(v) {
       <td>du ${frDate(l.start_date)} au ${frDate(l.end_date)}</td><td><span class="pill ${l.status}">${l.status === 'approved' ? 'Acceptée' : 'Refusée'}</span></td>
       <td style="text-align:right"><button class="sm danger" data-rm="${l.id}">Supprimer</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">—</div>'}</div>`;
   for (const w of toApprove) {
-    api('GET', `/api/swaps/${w.id}/preview`).then((r) => {
+    api('GET', `api/swaps/${w.id}/preview`).then((r) => {
       const el = $(`#pv-${w.id}`);
       if (el) el.innerHTML = r.alerts.length ? r.alerts.map((a) => `<span style="color:${a.severity === 'error' ? 'var(--danger)' : '#8a5a00'}">⚠ ${esc(a.message)}</span>`).join('<br>') : '<span style="color:var(--ok)">✓ Aucune alerte légale</span>';
     }).catch(() => {});
   }
   const decide = (url, status) => run(async () => { await api('POST', url, { status }); loadCounters(); viewRequests(v); });
-  $$('[data-ok]', v).forEach((b) => b.onclick = decide(`/api/leaves/${b.dataset.ok}/decide`, 'approved'));
-  $$('[data-ko]', v).forEach((b) => b.onclick = decide(`/api/leaves/${b.dataset.ko}/decide`, 'refused'));
-  $$('[data-sok]', v).forEach((b) => b.onclick = decide(`/api/swaps/${b.dataset.sok}/decide`, 'approved'));
-  $$('[data-sko]', v).forEach((b) => b.onclick = decide(`/api/swaps/${b.dataset.sko}/decide`, 'refused'));
+  $$('[data-ok]', v).forEach((b) => b.onclick = decide(`api/leaves/${b.dataset.ok}/decide`, 'approved'));
+  $$('[data-ko]', v).forEach((b) => b.onclick = decide(`api/leaves/${b.dataset.ko}/decide`, 'refused'));
+  $$('[data-sok]', v).forEach((b) => b.onclick = decide(`api/swaps/${b.dataset.sok}/decide`, 'approved'));
+  $$('[data-sko]', v).forEach((b) => b.onclick = decide(`api/swaps/${b.dataset.sko}/decide`, 'refused'));
   $$('[data-rm]', v).forEach((b) => b.onclick = run(async () => {
     if (!await confirmBox('Supprimer cette absence ?', 'Supprimer', true)) return;
-    await api('DELETE', `/api/leaves/${b.dataset.rm}`); viewRequests(v);
+    await api('DELETE', `api/leaves/${b.dataset.rm}`); viewRequests(v);
   }));
   $('#add-leave', v).onclick = run(async () => {
     const users = state.ref.users.filter((u) => u.active);
     const r = await modal({ title: 'Saisir une absence', body: `<div class="field"><label>Salarié</label><select name="user_id">${users.map((u) => `<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></div>
       ${leaveFields(types)}<p class="muted small">L'absence saisie par un manager est validée directement.</p>`,
-      onSubmit: (d) => api('POST', '/api/leaves', { ...d, approve: true }) });
+      onSubmit: (d) => api('POST', 'api/leaves', { ...d, approve: true }) });
     if (r) viewRequests(v);
   });
 }
@@ -790,7 +790,7 @@ const leaveFields = (types) => `<div class="field"><label>Type</label><select na
 
 // ---------- Règles ----------
 async function viewRules(v) {
-  const s = await api('GET', '/api/settings');
+  const s = await api('GET', 'api/settings');
   const r = s.rules;
   const f = (k, label, unit, step = 1) => `<div class="field"><label>${label}</label><div class="row"><input type="number" min="0" step="${step}" name="${k}" value="${r[k]}" style="width:110px"> <span class="muted">${unit}</span> <span class="muted small">(défaut ${s.defaults[k]})</span></div></div>`;
   v.innerHTML = `<div class="page-head"><h1>Règles & paramètres</h1></div>
@@ -818,23 +818,23 @@ async function viewRules(v) {
     const d = Object.fromEntries(new FormData(e.target));
     const rules = {};
     for (const k of Object.keys(s.defaults)) rules[k] = typeof s.defaults[k] === 'boolean' ? !!d[k] : Number(d[k]);
-    await api('PUT', '/api/settings', { rules, orgName: d.orgName });
+    await api('PUT', 'api/settings', { rules, orgName: d.orgName });
     state.orgName = d.orgName || state.orgName;
     await loadRef();
     toast('Paramètres enregistrés.');
     render();
   });
-  $('#reset', v).onclick = run(async () => { await api('PUT', '/api/settings', { rules: s.defaults }); await loadRef(); toast('Valeurs par défaut rétablies.'); viewRules(v); });
+  $('#reset', v).onclick = run(async () => { await api('PUT', 'api/settings', { rules: s.defaults }); await loadRef(); toast('Valeurs par défaut rétablies.'); viewRules(v); });
 }
 
 // ---------- Espace salarié ----------
 async function viewMyPlanning(v) {
   const from = mondayOf(todayStr());
   const to = addDays(from, 34);
-  const { shifts, leaves } = await api('GET', `/api/my/shifts?from=${from}&to=${to}`);
-  const swaps = await api('GET', '/api/swaps');
+  const { shifts, leaves } = await api('GET', `api/my/shifts?from=${from}&to=${to}`);
+  const swaps = await api('GET', 'api/swaps');
   const pendingSwap = new Set(swaps.filter((w) => ['open', 'accepted'].includes(w.status)).map((w) => w.shift_id));
-  const icalUrl = `${location.origin}/ical/${state.me.ical_token}.ics`;
+  const icalUrl = new URL(`ical/${state.me.ical_token}.ics`, document.baseURI).href;
   let html = `<div class="page-head"><h1>Mon planning</h1></div>`;
   const today = todayStr();
   for (let w = from; w <= to; w = addDays(w, 7)) {
@@ -873,7 +873,7 @@ async function swapModal(s, done) {
       <div class="field"><label>Message</label><input name="message" maxlength="300" placeholder="Ex. Rendez-vous médical"></div>
       <p class="muted small">Le collègue doit accepter, puis un manager valide l'échange.</p>`,
     submit: 'Envoyer la demande',
-    onSubmit: (d) => api('POST', '/api/swaps', { shift_id: s.id, target_user_id: d.target_user_id || null, message: d.message }),
+    onSubmit: (d) => api('POST', 'api/swaps', { shift_id: s.id, target_user_id: d.target_user_id || null, message: d.message }),
   });
   if (r) { toast('Demande envoyée.'); done(); }
 }
@@ -882,7 +882,7 @@ async function viewTeamPlanning(v) {
   const allowedIds = isManager() ? state.managed : state.me.site_ids;
   const sites = state.ref.sites.filter((s) => allowedIds.includes(s.id));
   if (!sites.length) { v.innerHTML = '<div class="page-head"><h1>Planning de l\'équipe</h1></div><div class="card">Vous n\'êtes rattaché à aucun site.</div>'; return; }
-  const { shifts } = await api('GET', `/api/team-planning?site=${state.siteId}&week=${state.week}`);
+  const { shifts } = await api('GET', `api/team-planning?site=${state.siteId}&week=${state.week}`);
   let html = `<div class="page-head"><div><h1>Planning de l'équipe</h1><div class="muted small">${weekLabel(state.week)} · créneaux publiés</div></div>
     <div class="toolbar">${siteSelect(sites)}${weekNavHtml()}</div></div><div class="card">`;
   for (let i = 0; i < 7; i++) {
@@ -907,10 +907,10 @@ const availList = (list, canDelete = true) => list.length ? `<table class="list 
   : '<div class="empty">Aucune disponibilité déclarée.</div>';
 
 async function viewAvail(v) {
-  const list = await api('GET', '/api/availabilities');
+  const list = await api('GET', 'api/availabilities');
   v.innerHTML = `<div class="page-head"><div><h1>Mes disponibilités</h1><div class="muted small">Vos indisponibilités sont respectées par la génération automatique ; vos disponibilités vous rendent prioritaire.</div></div>
     <button class="primary" id="add-av">＋ Ajouter</button></div><div class="card">${availList(list)}</div>`;
-  $$('[data-del]', v).forEach((b) => b.onclick = run(async () => { await api('DELETE', `/api/availabilities/${b.dataset.del}`); viewAvail(v); }));
+  $$('[data-del]', v).forEach((b) => b.onclick = run(async () => { await api('DELETE', `api/availabilities/${b.dataset.del}`); viewAvail(v); }));
   $('#add-av', v).onclick = run(async () => {
     const r = await modal({
       title: 'Déclarer une disponibilité',
@@ -929,7 +929,7 @@ async function viewAvail(v) {
         const body = { kind: d.kind, note: d.note, start_time: d.allday ? '00:00' : d.start_time, end_time: d.allday ? '23:59' : d.end_time };
         if (d.mode === 'date') { if (!d.date) throw new Error('Choisissez une date.'); body.date = d.date; }
         else { if (!d.weekdays?.length) throw new Error('Choisissez au moins un jour.'); body.weekdays = d.weekdays; }
-        return api('POST', '/api/availabilities', body);
+        return api('POST', 'api/availabilities', body);
       },
     });
     if (r) viewAvail(v);
@@ -937,7 +937,7 @@ async function viewAvail(v) {
 }
 
 async function viewLeaves(v) {
-  const { leaves, types } = await api('GET', '/api/leaves');
+  const { leaves, types } = await api('GET', 'api/leaves');
   const mine = leaves.filter((l) => l.user_id === state.me.id);
   const label = { pending: 'En attente', approved: 'Acceptée', refused: 'Refusée' };
   v.innerHTML = `<div class="page-head"><h1>Mes congés & absences</h1><button class="primary" id="add-leave">＋ Nouvelle demande</button></div>
@@ -945,15 +945,15 @@ async function viewLeaves(v) {
       <td class="muted">${esc(l.comment)}</td><td><span class="pill ${l.status}">${label[l.status]}</span></td>
       <td style="text-align:right">${l.status === 'pending' ? `<button class="sm danger" data-del="${l.id}">Annuler</button>` : ''}</td></tr>`).join('')}</tbody></table>`
       : '<div class="empty">Aucune demande.</div>'}</div>`;
-  $$('[data-del]', v).forEach((b) => b.onclick = run(async () => { await api('DELETE', `/api/leaves/${b.dataset.del}`); viewLeaves(v); }));
+  $$('[data-del]', v).forEach((b) => b.onclick = run(async () => { await api('DELETE', `api/leaves/${b.dataset.del}`); viewLeaves(v); }));
   $('#add-leave', v).onclick = run(async () => {
-    const r = await modal({ title: 'Demande d\'absence', body: leaveFields(types), submit: 'Envoyer', onSubmit: (d) => api('POST', '/api/leaves', d) });
+    const r = await modal({ title: 'Demande d\'absence', body: leaveFields(types), submit: 'Envoyer', onSubmit: (d) => api('POST', 'api/leaves', d) });
     if (r) { toast(r.status === 'approved' ? 'Absence enregistrée.' : 'Demande envoyée à votre manager.'); viewLeaves(v); }
   });
 }
 
 async function viewSwaps(v) {
-  const swaps = await api('GET', '/api/swaps');
+  const swaps = await api('GET', 'api/swaps');
   const label = { open: 'Ouverte', accepted: 'Acceptée, en attente du manager', approved: 'Validée', refused: 'Refusée', cancelled: 'Annulée' };
   const mine = swaps.filter((w) => w.requester_id === state.me.id);
   const offers = swaps.filter((w) => w.requester_id !== state.me.id && w.status === 'open' && (w.target_user_id === state.me.id || !w.target_user_id) && state.me.site_ids.includes(w.site_id));
@@ -967,8 +967,8 @@ async function viewSwaps(v) {
     <div class="card"><h2>Mes demandes</h2>
       ${mine.length ? `<table class="list responsive"><tbody>${mine.map((w) => line(w, ['open', 'accepted'].includes(w.status) ? `<button class="sm danger" data-cancel="${w.id}">Annuler</button>` : '')).join('')}</tbody></table>` : '<div class="empty">Aucune demande.</div>'}</div>
     ${taken.length ? `<div class="card"><h2>Créneaux que j'ai repris</h2><table class="list responsive"><tbody>${taken.map((w) => line(w)).join('')}</tbody></table></div>` : ''}`;
-  $$('[data-take]', v).forEach((b) => b.onclick = run(async () => { await api('POST', `/api/swaps/${b.dataset.take}/accept`); toast('Accepté. Le manager doit valider.'); loadCounters(); viewSwaps(v); }));
-  $$('[data-cancel]', v).forEach((b) => b.onclick = run(async () => { await api('POST', `/api/swaps/${b.dataset.cancel}/cancel`); viewSwaps(v); }));
+  $$('[data-take]', v).forEach((b) => b.onclick = run(async () => { await api('POST', `api/swaps/${b.dataset.take}/accept`); toast('Accepté. Le manager doit valider.'); loadCounters(); viewSwaps(v); }));
+  $$('[data-cancel]', v).forEach((b) => b.onclick = run(async () => { await api('POST', `api/swaps/${b.dataset.cancel}/cancel`); viewSwaps(v); }));
 }
 
 async function viewAccount(v) {
@@ -984,10 +984,10 @@ async function viewAccount(v) {
       <button id="reset-ical">Régénérer le lien agenda</button></div>`;
   $('#pw', v).onsubmit = run(async (e) => {
     e.preventDefault();
-    await api('POST', '/api/me/password', Object.fromEntries(new FormData(e.target)));
+    await api('POST', 'api/me/password', Object.fromEntries(new FormData(e.target)));
     e.target.reset(); toast('Mot de passe modifié.');
   });
-  $('#reset-ical', v).onclick = run(async () => { const r = await api('POST', '/api/me/ical-reset'); state.me.ical_token = r.ical_token; toast('Nouveau lien généré (voir « Mon planning »).'); });
+  $('#reset-ical', v).onclick = run(async () => { const r = await api('POST', 'api/me/ical-reset'); state.me.ical_token = r.ical_token; toast('Nouveau lien généré (voir « Mon planning »).'); });
 }
 
 start();

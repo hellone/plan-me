@@ -76,6 +76,18 @@ Puis dans `.env` : `COOKIE_SECURE=true` et `TRUST_PROXY=true`, et `docker compos
 Dans ce cas, vous pouvez restreindre le port à la machine locale en remplaçant dans `docker-compose.yml`
 `"${PORT:-3000}:3000"` par `"127.0.0.1:${PORT:-3000}:3000"`.
 
+### Derrière un Traefik existant, sur un sous-chemin (ex. `mondomaine.fr/planning`)
+
+Le fichier `docker-compose.traefik.yml` sert plan-me sur `https://courtside-basket.fr/planning` via le Traefik
+déjà présent sur le serveur (réseau Docker `n8n_default`, point d'entrée `websecure`, résolveur `mytlschallenge`).
+Adaptez le domaine et ces noms si besoin, puis :
+
+```bash
+docker compose -f docker-compose.traefik.yml up -d --build
+```
+
+La variable `BASE_PATH` (ici `/planning`) indique le sous-chemin ; aucun port n'est ouvert vers l'extérieur.
+
 ### Mise à jour
 
 ```bash
@@ -111,6 +123,7 @@ Utilisez systemd ou pm2 pour le lancer au démarrage.
 | `TZ` | `Europe/Paris` | Fuseau horaire (export agenda) |
 | `COOKIE_SECURE` | `false` | `true` si servi en HTTPS |
 | `TRUST_PROXY` | `false` | `true` derrière un reverse proxy |
+| `BASE_PATH` | (vide) | Sous-chemin, ex. `/planning` |
 
 ## Règles légales
 

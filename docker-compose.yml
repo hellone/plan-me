@@ -12,6 +12,8 @@ services:
       - COOKIE_SECURE=${COOKIE_SECURE:-false}
       # Mettre à true derrière un reverse proxy (Nginx, Caddy, Traefik)
       - TRUST_PROXY=${TRUST_PROXY:-false}
+      # Sous-chemin facultatif, ex. /planning pour servir sur mondomaine.fr/planning
+      - BASE_PATH=${BASE_PATH:-}
     volumes:
       - plan-me-data:/data
 

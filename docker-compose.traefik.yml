@@ -1,0 +1,33 @@
+# Déploiement derrière un Traefik existant (ex. celui de n8n), servi sur https://courtside-basket.fr/planning
+# Utilisation : docker compose -f docker-compose.traefik.yml up -d --build
+services:
+  plan-me:
+    build: .
+    image: plan-me:latest
+    container_name: plan-me
+    restart: unless-stopped
+    environment:
+      - TZ=Europe/Paris
+      - BASE_PATH=/planning
+      - COOKIE_SECURE=true
+      - TRUST_PROXY=true
+    volumes:
+      - plan-me-data:/data
+    networks:
+      - n8n_default
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=n8n_default
+      - traefik.http.routers.plan-me.rule=(Host(`courtside-basket.fr`) || Host(`www.courtside-basket.fr`)) && PathPrefix(`/planning`)
+      - traefik.http.routers.plan-me.entrypoints=websecure
+      - traefik.http.routers.plan-me.tls=true
+      - traefik.http.routers.plan-me.tls.certresolver=mytlschallenge
+      - traefik.http.routers.plan-me.priority=1000
+      - traefik.http.services.plan-me.loadbalancer.server.port=3000
+
+volumes:
+  plan-me-data:
+
+networks:
+  n8n_default:
+    external: true

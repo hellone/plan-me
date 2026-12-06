@@ -1,5 +1,6 @@
 import express from 'express';
 import path from 'node:path';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { openDb, getRules, setSetting, getSetting, tx, DEFAULT_RULES } from './db.js';
 import {
@@ -12,7 +13,14 @@ import { seedDemo } from './seed.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export function createApp({ dbFile = process.env.DB_FILE || path.join(__dirname, '..', 'data', 'planning.db'), secureCookies = process.env.COOKIE_SECURE === 'true' } = {}) {
+export function createApp({
+  dbFile = process.env.DB_FILE || path.join(__dirname, '..', 'data', 'planning.db'),
+  secureCookies = process.env.COOKIE_SECURE === 'true',
+  basePath = process.env.BASE_PATH || '',
+} = {}) {
+  // Sous-chemin optionnel (ex. BASE_PATH=/planning pour servir sur mondomaine.fr/planning)
+  const BASE = basePath ? '/' + basePath.replace(/^\/+|\/+$/g, '') : '';
+  const cookiePath = BASE || '/';
   const db = openDb(dbFile);
   const app = express();
   app.disable('x-powered-by');
@@ -111,7 +119,7 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(__dirname,
       if (demo) seedDemo(db, uid);
       return uid;
     });
-    res.setHeader('Set-Cookie', sessionCookie(createSession(db, id), secureCookies));
+    res.setHeader('Set-Cookie', sessionCookie(createSession(db, id), secureCookies, undefined, cookiePath));
     return { ok: true };
   }));
 
@@ -125,14 +133,14 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(__dirname,
       fail(401, 'Identifiants incorrects.');
     }
     clearFailures(ip);
-    res.setHeader('Set-Cookie', sessionCookie(createSession(db, u.id), secureCookies));
+    res.setHeader('Set-Cookie', sessionCookie(createSession(db, u.id), secureCookies, undefined, cookiePath));
     return { ok: true };
   }));
 
   app.post('/api/logout', wrap((req, res) => {
     const sid = parseCookies(req.headers.cookie).sid;
     if (sid) db.prepare('DELETE FROM sessions WHERE token = ?').run(sid);
-    res.setHeader('Set-Cookie', sessionCookie('', secureCookies, 0));
+    res.setHeader('Set-Cookie', sessionCookie('', secureCookies, 0, cookiePath));
     return { ok: true };
   }));
 
@@ -791,8 +799,13 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(__dirname,
   }));
 
   // ---------- Fichiers statiques ----------
-  app.use(express.static(path.join(__dirname, '..', 'public'), { index: 'index.html', maxAge: '1h' }));
-  app.get(/^\/(?!api\/).*/, (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
+  const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8')
+    .replace('<head>', `<head>\n  <base href="${BASE}/">`);
+  const sendIndex = (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.type('html').send(indexHtml); };
+  app.get('/', sendIndex);
+  app.get('/index.html', sendIndex);
+  app.use(express.static(path.join(__dirname, '..', 'public'), { index: false, maxAge: '1h' }));
+  app.get(/^\/(?!api\/|ical\/).*/, sendIndex);
 
   app.use('/api', (req, res) => res.status(404).json({ error: 'Route inconnue.' }));
   // eslint-disable-next-line no-unused-vars
@@ -803,11 +816,18 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(__dirname,
     res.status(500).json({ error: 'Erreur interne.' });
   });
 
-  return { app, db };
+  if (!BASE) return { app, db };
+  const outer = express();
+  outer.disable('x-powered-by');
+  outer.set('trust proxy', app.get('trust proxy'));
+  outer.use((req, res, next) => (req.path === BASE ? res.redirect(301, BASE + '/' + (req.url.split('?')[1] ? '?' + req.url.split('?')[1] : '')) : next()));
+  outer.use(BASE, app);
+  outer.use((req, res) => res.status(404).send('Not found'));
+  return { app: outer, db };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const port = Number(process.env.PORT) || 3000;
   const { app } = createApp();
-  app.listen(port, () => console.log(`plan-me disponible sur http://localhost:${port}`));
+  app.listen(port, () => console.log(`plan-me disponible sur http://localhost:${port}${process.env.BASE_PATH || ''}`));
 }

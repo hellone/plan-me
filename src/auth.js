@@ -35,8 +35,8 @@ export function parseCookies(header = '') {
   return out;
 }
 
-export function sessionCookie(token, secure, maxAgeDays = SESSION_DAYS) {
-  return `sid=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeDays * 86400}${secure ? '; Secure' : ''}`;
+export function sessionCookie(token, secure, maxAgeDays = SESSION_DAYS, cookiePath = '/') {
+  return `sid=${token}; Path=${cookiePath}; HttpOnly; SameSite=Lax; Max-Age=${maxAgeDays * 86400}${secure ? '; Secure' : ''}`;
 }
 
 // Limitation simple des tentatives de connexion (par IP)
