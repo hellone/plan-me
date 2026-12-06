@@ -3,9 +3,9 @@
 # derrière le Traefik existant de n8n (réseau n8n_default).
 #
 # Sur le serveur, en root :
-#   curl -fsSL https://raw.githubusercontent.com/hellone/plan-me/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/hellone/plan-me/main/installer.sh | bash
 # ou, depuis un clone du projet :
-#   bash install.sh
+#   bash installer.sh
 #
 # Le script ne touche ni à Traefik, ni à n8n, ni à /opt/courtside.
 set -euo pipefail
