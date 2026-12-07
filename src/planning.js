@@ -6,7 +6,7 @@ const MIN_SEGMENT = 60; // durée minimale d'un créneau créé pour combler un 
 
 export function userContext(db, userId, from, to) {
   const user = db.prepare('SELECT id, contract_hours, exempt FROM users WHERE id = ?').get(userId);
-  const shifts = db.prepare(`SELECT id, site_id, user_id, position_id, start, end, break_minutes FROM shifts
+  const shifts = db.prepare(`SELECT id, site_id, user_id, position_id, start, end, break_minutes, published FROM shifts
     WHERE user_id = ? AND start >= ? AND start < ? ORDER BY start`).all(userId, addDays(from, -8), addDays(to, 9));
   const leaves = db.prepare(`SELECT start_date, end_date, type FROM leaves
     WHERE user_id = ? AND status = 'approved' AND end_date >= ? AND start_date <= ?`).all(userId, addDays(from, -8), addDays(to, 8));
@@ -165,7 +165,6 @@ export function generate(db, siteId, week, { replaceDrafts = false } = {}) {
   const created = [];
   const extended = new Set();
   const unfilled = [];
-  const prefIds = new Set(preferred.map((x) => x.id));
   for (const n of needs) {
     const date = addDays(week, n.weekday);
     const blocked = []; // plages sans candidat ou trop courtes
@@ -188,11 +187,9 @@ export function generate(db, siteId, week, { replaceDrafts = false } = {}) {
         const remaining = e.contract_hours * 60 - planned;
         if (remaining - workMin(cand) < -600) continue; // évite de dépasser le contrat de plus de 10h
         // Créneau du salarié collé à ce trou : on le prolonge plutôt que d'en créer un second
-        // (sauf s'il s'agit d'une préférence horaire, qu'on garde telle quelle)
         const adj = c.shifts.find((x) => x.site_id === siteId && x.position_id === cand.position_id && (x.end === cand.start || x.start === cand.end));
-        const adjPref = adj && prefIds.has(adj.id);
         let merged = null;
-        if (adj && !adjPref) {
+        if (adj) {
           const st = adj.start < cand.start ? adj.start : cand.start;
           const en = adj.end > cand.end ? adj.end : cand.end;
           const d2 = toMin(en) - toMin(st);
@@ -204,7 +201,7 @@ export function generate(db, siteId, week, { replaceDrafts = false } = {}) {
         }
         if (!merged && errCount(c, cand) > baseErrors.get(e.id)) continue;
         // priorité : volontaire déclaré, puis prolongation d'un créneau existant, puis heures restantes au contrat
-        const score = (availableFor(c.availabilities, cand) ? 100000 : 0) + (merged ? 50000 : 0) - (adjPref ? 50000 : 0)
+        const score = (availableFor(c.availabilities, cand) ? 100000 : 0) + (merged ? 50000 : 0)
           + remaining * 10 - planned / 100;
         if (!best || score > best.score) best = { e, c, score, merged, adj };
       }
@@ -227,7 +224,33 @@ export function generate(db, siteId, week, { replaceDrafts = false } = {}) {
       } else created.push(place(best.e, best.c, cand, ''));
     }
   }
-  return { created: created.length + preferred.length, preferred: preferred.length, extended: extended.size, unfilled };
+  // ---- 3. Fusion des créneaux collés ----
+  // Un salarié qui enchaîne 10h-11h30 puis 11h30-14h (même site, même poste) reçoit un seul créneau 10h-14h,
+  // si la fusion n'ajoute aucune infraction.
+  let mergedCount = 0;
+  for (const e of employees) {
+    const c = ctx.get(e.id);
+    for (let again = true; again;) {
+      again = false;
+      const mine = c.shifts.filter((x) => x.site_id === siteId && !x.published && dateOf(x.start) >= week && dateOf(x.start) <= weekEnd);
+      for (const a of mine) {
+        const b = mine.find((x) => x.id !== a.id && x.start === a.end && (x.position_id ?? null) === (a.position_id ?? null));
+        if (!b) continue;
+        const dur = toMin(b.end) - toMin(a.start);
+        const m = { ...a, end: b.end, break_minutes: Math.max((a.break_minutes || 0) + (b.break_minutes || 0), breakFor(dur)) };
+        const before = errCount(c);
+        const saved = c.shifts;
+        c.shifts = saved.filter((x) => x.id !== a.id && x.id !== b.id).concat(m).sort((x, y) => toMin(x.start) - toMin(y.start));
+        if (errCount(c) > before) { c.shifts = saved; continue; }
+        db.prepare("UPDATE shifts SET end = ?, break_minutes = ?, updated_at = datetime('now') WHERE id = ?").run(m.end, m.break_minutes, a.id);
+        db.prepare('DELETE FROM shifts WHERE id = ?').run(b.id);
+        mergedCount++;
+        again = true;
+        break;
+      }
+    }
+  }
+  return { created: Math.max(0, created.length + preferred.length - mergedCount), preferred: preferred.length, extended: extended.size + mergedCount, unfilled };
 }
 
 export { weekday };

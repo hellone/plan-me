@@ -128,12 +128,12 @@ test('génération : préférences horaires placées en premier, reste complét�
   const mon = db.prepare('SELECT * FROM shifts WHERE user_id = ? AND start LIKE ?').all(hugo, `${week}%`);
   assert.equal(mon.length, 1);
   assert.equal(mon[0].start.slice(11), '10:00');
-  assert.equal(mon[0].end.slice(11), '14:00');
-  // le besoin Caisse 10h-18h du lundi est couvert : 10h-14h par Hugo + 14h-18h par un autre salarié
+  // le besoin Caisse 10h-18h du lundi est couvert ; Hugo (préférence 10h-14h) est prolongé en un seul créneau
   const cov = coverage(db, 1, week);
   assert.ok(cov.every((c) => c.covered >= c.required), JSON.stringify(cov.filter((c) => c.covered < c.required)));
-  const after = db.prepare("SELECT * FROM shifts WHERE site_id = 1 AND start = ? AND user_id <> ?").all(`${week}T14:00`, hugo);
-  assert.ok(after.some((s) => s.end.slice(11) === '18:00'));
+  // aucun salarié n'a deux créneaux collés sur le même poste
+  const all = db.prepare('SELECT * FROM shifts WHERE site_id = 1').all();
+  assert.ok(!all.some((a) => all.some((b) => b.user_id === a.user_id && b.start === a.end && b.position_id === a.position_id)));
 });
 
 test('génération : une préférence sans besoin correspondant est ignorée', async () => {
@@ -182,4 +182,18 @@ test('non salarié (gérant) : aucune alerte légale, colonne migrée', async ()
   assert.ok(alertsForUsers(db, [1], week, addDays(week, 6)).length > 0);
   db.prepare('UPDATE users SET exempt = 1 WHERE id = 1').run();
   assert.equal(alertsForUsers(db, [1], week, addDays(week, 6)).length, 0);
+});
+
+test('génération : 10h-11h30 puis 11h30-14h pour le même salarié deviennent 10h-14h', async () => {
+  const { openDb } = await import('../src/db.js');
+  const { generate } = await import('../src/planning.js');
+  const db = openDb(':memory:');
+  db.prepare("INSERT INTO sites (name) VALUES ('S')").run();
+  db.prepare("INSERT INTO users (name, email, password_hash, role, ical_token, contract_hours) VALUES ('M', 'm@x', 'x', 'employee', 't', 35)").run();
+  db.prepare('INSERT INTO user_sites (user_id, site_id) VALUES (1, 1)').run();
+  db.prepare("INSERT INTO preferences (user_id, site_id, weekday, start_time, end_time) VALUES (1, 1, 0, '10:00', '11:30')").run();
+  db.prepare("INSERT INTO needs (site_id, position_id, weekday, start_time, end_time, break_minutes, count) VALUES (1, NULL, 0, '10:00', '11:30', 0, 1), (1, NULL, 0, '11:30', '14:00', 0, 1)").run();
+  generate(db, 1, week);
+  const s = db.prepare('SELECT start, end FROM shifts ORDER BY start').all().map((x) => `${x.start.slice(11)}-${x.end.slice(11)}`);
+  assert.deepEqual(s, ['10:00-14:00']);
 });
