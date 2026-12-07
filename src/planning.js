@@ -138,7 +138,7 @@ export function generate(db, siteId, week, { replaceDrafts = false } = {}) {
   const preferred = [];
   for (const p of prefs) {
     const e = employees.find((x) => x.id === p.user_id);
-    if (!e) continue;
+    if (!e || !(e.contract_hours > 0)) continue; // contrat à 0 h (gérant) : jamais placé d'office, même sur ses préférences
     const c = ctx.get(e.id);
     const date = addDays(week, p.weekday);
     if (onLeave(c, date)) continue;

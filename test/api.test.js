@@ -158,6 +158,7 @@ test('génération : un contrat à 0 h (gérant) n\'est jamais placé, le trou e
   db.prepare("INSERT INTO users (name, email, password_hash, role, ical_token) VALUES ('A', 'a@x', 'x', 'admin', 't')").run();
   seedDemo(db, 1);
   db.prepare('UPDATE users SET contract_hours = 0 WHERE id = 1').run();
+  db.prepare("INSERT INTO preferences (user_id, site_id, weekday, start_time, end_time) VALUES (1, 1, 5, '23:00', '01:00')").run();
   db.prepare("INSERT INTO needs (site_id, position_id, weekday, start_time, end_time, break_minutes, count) VALUES (1, NULL, 5, '23:00', '01:00', 0, 9)").run();
   const r = generate(db, 1, week);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM shifts WHERE user_id = 1').get().n, 0);
