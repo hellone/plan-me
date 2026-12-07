@@ -12,6 +12,7 @@ Interface en français, un seul conteneur Docker, base de données SQLite intég
 - **Brouillon / publication** : les salariés ne voient que les créneaux publiés ; toute modification repasse le créneau en brouillon.
 - **Modèles de semaine** réutilisables (enregistrer une semaine, l'appliquer à une autre, avec ou sans les salariés) et copie de la semaine précédente.
 - **Besoins en personnel** (semaine type par site : jour, horaire, poste, effectif) avec suivi de couverture jour par jour.
+- **Préférences horaires par salarié** (ex. lundi et mercredi 19h–22h, ou tous les jours 10h–11h30) : placées en priorité par la génération automatique, le reste des heures du contrat étant ensuite réparti sur les besoins restants.
 - **Génération automatique** du planning à partir des besoins : affectation selon les postes maîtrisés, les heures de contrat restantes, les disponibilités et indisponibilités, les congés validés et les règles légales. Les besoins impossibles à couvrir sont listés.
 - **Alertes légales en temps réel**, recalculées à chaque modification : durée quotidienne et hebdomadaire max, amplitude, repos quotidien, repos hebdomadaire, jours consécutifs, pause obligatoire, chevauchements, salarié en congé, indisponibilité déclarée, heures au-delà du contrat. Seuils réglables (convention collective).
 - **Multi-sites** (heures cumulées sur tous les sites, créneaux sur les autres sites visibles) et **multi-postes**.
@@ -22,7 +23,7 @@ Interface en français, un seul conteneur Docker, base de données SQLite intég
 **Côté salarié** (interface adaptée au mobile, installable comme une application)
 - Mon planning (5 semaines à venir) et planning publié de l'équipe.
 - Abonnement agenda (lien iCal pour Google Agenda, Apple Calendrier, Outlook).
-- Saisie des disponibilités / indisponibilités (récurrentes ou ponctuelles).
+- Saisie des disponibilités / indisponibilités (récurrentes ou ponctuelles) et de ses préférences horaires.
 - Demandes de congés et d'absences.
 - Échanges de créneaux : proposer à un collègue précis ou à tout le site, accepter une proposition ; le manager valide.
 

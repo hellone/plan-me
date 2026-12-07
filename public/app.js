@@ -385,6 +385,7 @@ function drawPlanning() {
         ${leave ? `<span class="tag leave ${leave.status}">${leave.status === 'pending' ? '⏳ ' : ''}${esc(leave.type)}</span>` : ''}
         ${unav.map((a) => `<span class="tag unav" title="${esc(a.note)}">Indispo ${full(a) ? 'journée' : `${a.start_time}–${a.end_time}`}</span>`).join('')}
         ${dispo.map((a) => `<span class="tag dispo" title="${esc(a.note)}">Dispo ${full(a) ? 'journée' : `${a.start_time}–${a.end_time}`}</span>`).join('')}
+        ${(p.preferences || []).filter((x) => x.user_id === u.id && x.weekday === weekdayOf(d)).map((x) => `<span class="tag pref" title="Préférence horaire${x.note ? ' : ' + esc(x.note) : ''}">★ ${x.start_time}–${x.end_time}</span>`).join('')}
         ${others.filter((s) => s.date === d).map((s) => `<span class="tag other">${s.start_time}–${s.end_time} · ${esc(s.site_name)}</span>`).join('')}
         ${shifts.filter((s) => s.user_id === u.id && s.date === d).map(shiftCard).join('')}
         <button class="add" title="Ajouter">＋</button></div>`;
@@ -541,7 +542,7 @@ async function shiftModal(s = {}) {
 async function generateModal() {
   const r = await modal({
     title: 'Génération automatique',
-    body: `<p>Crée les créneaux manquants de la semaine à partir des <a href="#/besoins">besoins</a> du site, en affectant les salariés
+    body: `<p>Place d'abord les <b>préférences horaires</b> des salariés, puis crée les créneaux manquants à partir des <a href="#/besoins">besoins</a> du site, en affectant les salariés
       selon leurs postes, contrats, disponibilités, congés et les règles légales configurées. Les créneaux sont créés en <b>brouillon</b>.</p>
       <div class="checks"><label><input type="checkbox" name="replaceDrafts"> Remplacer les brouillons existants de la semaine</label></div>`,
     submit: 'Générer',
@@ -549,14 +550,16 @@ async function generateModal() {
   });
   if (!r) return;
   await refreshPlanning();
-  if (r.unfilled.length) {
+  const prefNote = r.preferred ? ` dont ${r.preferred} sur des préférences horaires` : '';
+  if (r.unfilled.length || r.skippedPrefs?.length) {
     await modal({
-      title: `${r.created} créneau(x) créé(s)`, submit: '',
-      body: `<p>Certains besoins n'ont pas pu être couverts (aucun salarié compatible sans enfreindre une règle) :</p>
+      title: `${r.created} créneau(x) créé(s)${prefNote}`, submit: '',
+      body: `${r.unfilled.length ? `<p>Certains besoins n'ont pas pu être couverts (aucun salarié compatible sans enfreindre une règle) :</p>
       <table class="list"><tbody>${r.unfilled.map((u) => `<tr><td>${dLong(u.date)}</td><td>${u.start_time}–${u.end_time}</td><td>${esc(posById(u.position_id)?.name || '')}</td><td>manque ${u.missing}</td></tr>`).join('')}</tbody></table>
-      <p class="muted small">Vous pouvez les ajouter manuellement dans la ligne « À pourvoir ».</p>`,
+      <p class="muted small">Vous pouvez les ajouter manuellement dans la ligne « À pourvoir ».</p>` : '<p>✅ Tous les besoins sont couverts.</p>'}
+      ${r.skippedPrefs?.length ? `<h3>Préférences non respectées</h3><table class="list"><tbody>${r.skippedPrefs.map((x) => `<tr><td>${esc(userName(x.user_id))}</td><td>${dLong(x.date)}</td><td>${x.start_time}–${x.end_time}</td><td class="muted">${esc(x.reason)}</td></tr>`).join('')}</tbody></table>` : ''}`,
     });
-  } else toast(`${r.created} créneau(x) créé(s). Tous les besoins sont couverts.`);
+  } else toast(`${r.created} créneau(x) créé(s)${prefNote}. Tous les besoins sont couverts.`);
 }
 
 async function templatesModal() {
@@ -705,6 +708,7 @@ async function userModal(u = null) {
   u = u || { role: 'employee', contract_hours: 35, color: '#' + Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0'), site_ids: state.siteId ? [state.siteId] : [], position_ids: [], active: true };
   const sites = state.ref.sites.filter((s) => state.managed.includes(s.id));
   const avail = isNew ? [] : await api('GET', `api/availabilities?user=${u.id}`);
+  const prefs = isNew ? [] : await api('GET', `api/preferences?user=${u.id}`);
   const r = await modal({
     title: isNew ? 'Nouveau salarié' : u.name, wide: true,
     body: `<div class="grid2">
@@ -720,9 +724,13 @@ async function userModal(u = null) {
       <div class="field"><label>Postes maîtrisés</label><div class="checks">${state.ref.positions.map((p) => `<label><input type="checkbox" name="position_ids" value="${p.id}" ${u.position_ids?.includes(p.id) ? 'checked' : ''}>${esc(p.name)}</label>`).join('') || '<span class="muted">Aucun poste défini.</span>'}<input type="checkbox" name="position_ids" value="" class="hidden"></div></div>
       <div class="field"><label>${isNew ? 'Mot de passe initial (8 caractères min.)' : 'Nouveau mot de passe (laisser vide pour ne pas changer)'}</label><input type="text" name="password" autocomplete="off" ${isNew ? 'required minlength="8"' : ''}></div>
       ${isNew ? '' : `<div class="checks field"><label><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Compte actif</label></div>
+        <h3>Préférences horaires <button type="button" class="sm" id="add-pref">＋ Ajouter</button></h3>
+        <p class="muted small" style="margin-top:0">Placées en priorité lors de la génération automatique ; le reste des heures est réparti ensuite.</p>${prefList(prefs)}
         <h3>Disponibilités déclarées</h3>${availList(avail, false)}`}`,
     extraButtons: !isNew && isAdmin() && u.id !== state.me.id ? '<button type="button" class="danger left" id="del-user">Supprimer</button>' : '',
     onOpen: (f, close) => {
+      $('#add-pref', f)?.addEventListener('click', run(async () => { close(null); await prefModal(u.id); userModal(userById(u.id)); }));
+      bindPrefDelete(f, () => { close(null); userModal(userById(u.id)); });
       $('#del-user', f)?.addEventListener('click', run(async () => {
         if (!await confirmBox(`Supprimer définitivement ${u.name} ? Ses créneaux passeront « à pourvoir ». Pour conserver l'historique, préférez désactiver le compte.`, 'Supprimer', true)) return;
         await api('DELETE', `api/users/${u.id}`); close(null); await loadRef(); renderView();
@@ -899,6 +907,44 @@ async function viewTeamPlanning(v) {
   weekNav(v, reload);
 }
 
+// Préférences horaires : regroupées par plage identique sur plusieurs jours
+function prefGroups(list) {
+  const groups = new Map();
+  for (const p of list) {
+    const k = [p.site_id, p.position_id, p.start_time, p.end_time, p.note].join('|');
+    if (!groups.has(k)) groups.set(k, { ...p, days: [], ids: [] });
+    const g = groups.get(k); g.days.push(p.weekday); g.ids.push(p.id);
+  }
+  return [...groups.values()];
+}
+const prefList = (list) => list.length ? `<table class="list responsive"><tbody>${prefGroups(list).map((g) => `<tr>
+  <td><b>${g.days.length === 7 ? 'Tous les jours' : g.days.sort().map((d) => DAYS_S[d]).join(', ')}</b></td><td>${g.start_time}–${g.end_time}</td>
+  <td>${esc(posById(g.position_id)?.name || 'Poste habituel')}</td><td>${esc(siteById(g.site_id)?.name || 'Tous ses sites')}</td>
+  <td class="muted">${esc(g.note)}</td><td style="text-align:right"><button type="button" class="sm danger" data-delpref="${g.ids.join(',')}">✕</button></td></tr>`).join('')}</tbody></table>`
+  : '<div class="empty">Aucune préférence horaire.</div>';
+async function prefModal(userId) {
+  const u = userId === state.me.id ? state.me : (userById(userId) || state.me);
+  const sites = state.ref.sites.filter((s) => (u.site_ids || []).includes(s.id));
+  return modal({
+    title: 'Nouvelle préférence horaire',
+    body: `<p class="muted small">Ces horaires sont placés en priorité par la génération automatique ; le reste des heures du contrat est réparti ensuite selon les besoins.</p>
+      <div class="field"><label>Jours</label><div class="checks">${DAYS.map((d, i) => `<label><input type="checkbox" name="weekdays" value="${i}">${d}</label>`).join('')}</div></div>
+      <div class="grid2"><div class="field"><label>De</label><input type="time" name="start_time" value="10:00" required></div>
+      <div class="field"><label>À</label><input type="time" name="end_time" value="14:00" required></div></div>
+      <div class="grid2"><div class="field"><label>Poste</label><select name="position_id"><option value="">Poste habituel</option>${state.ref.positions.filter((p) => !u.position_ids || u.position_ids.includes(p.id)).map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
+      <div class="field"><label>Site</label><select name="site_id"><option value="">Tous ses sites</option>${sites.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></div></div>
+      <div class="field"><label>Note (facultatif)</label><input name="note" maxlength="200"></div>`,
+    onSubmit: (d) => {
+      if (!d.weekdays?.length) throw new Error('Choisissez au moins un jour.');
+      return api('POST', 'api/preferences', { ...d, user_id: userId, site_id: d.site_id || null, position_id: d.position_id || null });
+    },
+  });
+}
+const bindPrefDelete = (root, after) => $$('[data-delpref]', root).forEach((b) => b.onclick = run(async () => {
+  for (const id of b.dataset.delpref.split(',')) await api('DELETE', `api/preferences/${id}`);
+  after();
+}));
+
 const availList = (list, canDelete = true) => list.length ? `<table class="list responsive"><tbody>${list.map((a) => `<tr>
   <td><span class="pill ${a.kind === 'dispo' ? 'approved' : 'refused'}">${a.kind === 'dispo' ? 'Disponible' : 'Indisponible'}</span></td>
   <td>${a.date ? `le ${frDate(a.date)}` : `chaque ${DAYS[a.weekday].toLowerCase()}`}</td>
@@ -907,9 +953,13 @@ const availList = (list, canDelete = true) => list.length ? `<table class="list 
   : '<div class="empty">Aucune disponibilité déclarée.</div>';
 
 async function viewAvail(v) {
-  const list = await api('GET', 'api/availabilities');
+  const [list, prefs] = await Promise.all([api('GET', 'api/availabilities'), api('GET', 'api/preferences')]);
   v.innerHTML = `<div class="page-head"><div><h1>Mes disponibilités</h1><div class="muted small">Vos indisponibilités sont respectées par la génération automatique ; vos disponibilités vous rendent prioritaire.</div></div>
-    <button class="primary" id="add-av">＋ Ajouter</button></div><div class="card">${availList(list)}</div>`;
+    <button class="primary" id="add-av">＋ Ajouter</button></div><div class="card">${availList(list)}</div>
+    <div class="page-head" style="margin-top:20px"><div><h2 style="margin:0">Mes préférences horaires</h2><div class="muted small">Les horaires où vous préférez travailler : ils sont placés en priorité dans le planning.</div></div>
+    <button id="add-pref">＋ Ajouter</button></div><div class="card">${prefList(prefs)}</div>`;
+  bindPrefDelete(v, () => viewAvail(v));
+  $('#add-pref', v).onclick = run(async () => { if (await prefModal(state.me.id)) viewAvail(v); });
   $$('[data-del]', v).forEach((b) => b.onclick = run(async () => { await api('DELETE', `api/availabilities/${b.dataset.del}`); viewAvail(v); }));
   $('#add-av', v).onclick = run(async () => {
     const r = await modal({

@@ -98,6 +98,16 @@ export function openDb(file) {
     end_time TEXT NOT NULL DEFAULT '23:59',
     note TEXT DEFAULT ''
   );
+  CREATE TABLE IF NOT EXISTS preferences (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    site_id INTEGER REFERENCES sites(id) ON DELETE CASCADE,
+    position_id INTEGER REFERENCES positions(id) ON DELETE SET NULL,
+    weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+    start_time TEXT NOT NULL,
+    end_time TEXT NOT NULL,
+    note TEXT DEFAULT ''
+  );
   CREATE TABLE IF NOT EXISTS leaves (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

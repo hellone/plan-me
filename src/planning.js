@@ -1,6 +1,8 @@
 import { checkUser, unavailableFor, availableFor } from './rules.js';
 import { getRules } from './db.js';
-import { addDays, dateOf, slot, toMin, weekday, workMin } from './util.js';
+import { addDays, dateOf, slot, toMin, weekday, workMin, fromMin } from './util.js';
+
+const MIN_SEGMENT = 60; // durée minimale d'un créneau créé pour combler un trou (minutes)
 
 export function userContext(db, userId, from, to) {
   const user = db.prepare('SELECT id, contract_hours FROM users WHERE id = ?').get(userId);
@@ -25,27 +27,66 @@ export function alertsForUsers(db, userIds, from, to) {
   return out;
 }
 
-// Un créneau couvre un besoin s'il est sur le même poste et englobe la plage horaire.
-function covers(shift, need, date) {
+const matchesPosition = (shift, need) => need.position_id == null || shift.position_id === need.position_id;
+
+/**
+ * Profil de couverture d'un besoin : découpe la plage [ws, we[ en intervalles élémentaires
+ * avec le nombre de créneaux présents sur chacun. Plusieurs créneaux bout à bout couvrent donc un besoin.
+ */
+function profile(shifts, ws, we) {
+  const pts = new Set([ws, we]);
+  for (const s of shifts) {
+    const a = toMin(s.start), b = toMin(s.end);
+    if (a > ws && a < we) pts.add(a);
+    if (b > ws && b < we) pts.add(b);
+  }
+  const sorted = [...pts].sort((x, y) => x - y);
+  const out = [];
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const a = sorted[i], b = sorted[i + 1];
+    out.push({ a, b, n: shifts.filter((s) => toMin(s.start) <= a && toMin(s.end) >= b).length });
+  }
+  return out;
+}
+
+function needShifts(shifts, need, date) {
   const s = slot(date, need.start_time, need.end_time);
-  return (need.position_id == null || shift.position_id === need.position_id)
-    && toMin(shift.start) <= toMin(s.start) && toMin(shift.end) >= toMin(s.end);
+  const ws = toMin(s.start), we = toMin(s.end);
+  return { ws, we, list: shifts.filter((x) => x.user_id && matchesPosition(x, need) && toMin(x.start) < we && toMin(x.end) > ws) };
+}
+
+// Plages où l'effectif présent est inférieur au besoin, fusionnées
+function deficits(shifts, need, date) {
+  const { ws, we, list } = needShifts(shifts, need, date);
+  const segs = [];
+  for (const p of profile(list, ws, we)) {
+    if (p.n >= need.count) continue;
+    const last = segs[segs.length - 1];
+    if (last && last.b === p.a) last.b = p.b;
+    else segs.push({ a: p.a, b: p.b });
+  }
+  return segs;
+}
+
+function coveredLevel(shifts, need, date) {
+  const { ws, we, list } = needShifts(shifts, need, date);
+  return Math.min(...profile(list, ws, we).map((p) => p.n));
 }
 
 export function coverage(db, siteId, week) {
   const needs = db.prepare('SELECT * FROM needs WHERE site_id = ? ORDER BY weekday, start_time').all(siteId);
   const shifts = db.prepare('SELECT * FROM shifts WHERE site_id = ? AND start >= ? AND start < ? AND user_id IS NOT NULL')
-    .all(siteId, week, addDays(week, 7));
+    .all(siteId, addDays(week, -1), addDays(week, 7));
   return needs.map((n) => {
     const date = addDays(week, n.weekday);
-    const covered = shifts.filter((s) => dateOf(s.start) === date && covers(s, n, date)).length;
-    return { need_id: n.id, date, position_id: n.position_id, start_time: n.start_time, end_time: n.end_time, required: n.count, covered };
+    return { need_id: n.id, date, position_id: n.position_id, start_time: n.start_time, end_time: n.end_time, required: n.count, covered: coveredLevel(shifts, n, date) };
   });
 }
 
 /**
- * Génère automatiquement les créneaux manquants d'une semaine à partir des besoins,
- * en affectant les salariés compatibles (site, poste, congés, indisponibilités, règles légales).
+ * Génère automatiquement les créneaux d'une semaine :
+ *  1. les préférences horaires des salariés sont placées en premier (si aucune règle n'est enfreinte) ;
+ *  2. les besoins restant non couverts sont complétés en répartissant les heures de contrat restantes.
  */
 export function generate(db, siteId, week, { replaceDrafts = false } = {}) {
   const rules = getRules(db);
@@ -62,54 +103,128 @@ export function generate(db, siteId, week, { replaceDrafts = false } = {}) {
     posOf.get(r.user_id).add(r.position_id);
   }
   const ctx = new Map(employees.map((e) => [e.id, userContext(db, e.id, week, weekEnd)]));
-  const siteShifts = db.prepare('SELECT * FROM shifts WHERE site_id = ? AND start >= ? AND start < ?').all(siteId, week, addDays(week, 7));
+  const siteShifts = db.prepare('SELECT * FROM shifts WHERE site_id = ? AND start >= ? AND start < ?').all(siteId, addDays(week, -1), addDays(week, 7));
   const insert = db.prepare(`INSERT INTO shifts (site_id, user_id, position_id, start, end, break_minutes, note, published)
-    VALUES (?, ?, ?, ?, ?, ?, '', 0)`);
+    VALUES (?, ?, ?, ?, ?, ?, ?, 0)`);
 
-  const created = [];
-  const unfilled = [];
   let tmpId = -1;
   const errCount = (c, extra) => checkUser(extra ? [...c.shifts, extra] : c.shifts, {
     rules, contractHours: c.user.contract_hours, leaves: c.leaves, availabilities: c.availabilities, from: week, to: weekEnd,
   }).filter((a) => a.severity === 'error').length;
   const baseErrors = new Map([...ctx].map(([id, c]) => [id, errCount(c)]));
+  const plannedMin = (c) => c.shifts.filter((x) => dateOf(x.start) >= week && dateOf(x.start) <= weekEnd).reduce((t, x) => t + workMin(x), 0);
+  // pause : celle du besoin si le créneau le couvre entièrement, et au moins la pause légale au-delà du seuil
+  const breakFor = (durationMin, needBreak = 0, needDuration = Infinity) => {
+    const base = durationMin >= needDuration ? needBreak : 0;
+    return rules.breakAfterHours && durationMin > rules.breakAfterHours * 60 ? Math.max(base, rules.minBreakMinutes) : base;
+  };
+  const onLeave = (c, date) => c.leaves.some((l) => l.start_date <= date && date <= l.end_date);
+  const overlapsExisting = (c, cand) => c.shifts.some((x) => toMin(x.start) < toMin(cand.end) && toMin(x.end) > toMin(cand.start));
 
-  // Traitement chronologique des besoins
-  const ordered = [...needs].sort((a, b) => a.weekday - b.weekday || a.start_time.localeCompare(b.start_time));
-  for (const n of ordered) {
+  const place = (e, c, cand, note) => {
+    const r = insert.run(siteId, e.id, cand.position_id, cand.start, cand.end, cand.break_minutes, note);
+    const real = { ...cand, id: Number(r.lastInsertRowid), user_id: e.id, site_id: siteId };
+    c.shifts.push(real);
+    c.shifts.sort((a, b) => toMin(a.start) - toMin(b.start));
+    baseErrors.set(e.id, errCount(c));
+    siteShifts.push(real);
+    return real;
+  };
+
+  // ---- 1. Préférences horaires ----
+  const prefs = db.prepare(`SELECT * FROM preferences WHERE (site_id = ? OR site_id IS NULL) ORDER BY weekday, start_time`).all(siteId);
+  const preferred = [];
+  const skippedPrefs = [];
+  for (const p of prefs) {
+    const e = employees.find((x) => x.id === p.user_id);
+    if (!e) continue;
+    const c = ctx.get(e.id);
+    const date = addDays(week, p.weekday);
+    const s = slot(date, p.start_time, p.end_time);
+    // poste : celui de la préférence, sinon un poste du salarié demandé ce jour-là sur ces horaires, sinon son premier poste
+    let position = p.position_id;
+    if (position == null) {
+      const mine = posOf.get(e.id) || new Set();
+      const n = needs.find((x) => x.weekday === p.weekday && x.position_id != null && mine.has(x.position_id)
+        && toMin(slot(date, x.start_time, x.end_time).start) < toMin(s.end) && toMin(slot(date, x.start_time, x.end_time).end) > toMin(s.start));
+      position = n?.position_id ?? [...mine][0] ?? null;
+    }
+    const dur = toMin(s.end) - toMin(s.start);
+    const cand = { id: tmpId--, site_id: siteId, position_id: position, start: s.start, end: s.end, break_minutes: breakFor(dur) };
+    const skip = (reason) => skippedPrefs.push({ user_id: e.id, date, start_time: p.start_time, end_time: p.end_time, reason });
+    if (onLeave(c, date)) { skip('absence'); continue; }
+    if (overlapsExisting(c, cand)) continue; // déjà planifié sur ce créneau (ou sur un autre site)
+    if (unavailableFor(c.availabilities, cand)) { skip('indisponibilité déclarée'); continue; }
+    if (errCount(c, cand) > baseErrors.get(e.id)) { skip('règle légale'); continue; }
+    preferred.push(place(e, c, cand, 'Préférence horaire'));
+  }
+
+  // ---- 2. Besoins restant à couvrir ----
+  const created = [];
+  const extended = new Set();
+  const unfilled = [];
+  const prefIds = new Set(preferred.map((x) => x.id));
+  for (const n of needs) {
     const date = addDays(week, n.weekday);
-    const s = slot(date, n.start_time, n.end_time);
-    let missing = n.count - siteShifts.filter((x) => x.user_id && dateOf(x.start) === date && covers(x, n, date)).length;
-    while (missing > 0) {
-      const cand = { id: tmpId--, site_id: siteId, position_id: n.position_id, start: s.start, end: s.end, break_minutes: n.break_minutes || 0 };
+    const blocked = []; // plages sans candidat ou trop courtes
+    for (let guard = 0; guard < 200; guard++) {
+      const seg = deficits(siteShifts, n, date).find((d) => !blocked.some((b) => b.a === d.a && b.b === d.b));
+      if (!seg) break;
+      const dur = seg.b - seg.a;
+      const cand = { id: tmpId--, site_id: siteId, position_id: n.position_id, start: fromMin(seg.a), end: fromMin(seg.b), break_minutes: 0 };
+      const ns = slot(date, n.start_time, n.end_time);
+      cand.break_minutes = breakFor(dur, n.break_minutes || 0, toMin(ns.end) - toMin(ns.start));
+      if (dur < MIN_SEGMENT) { blocked.push(seg); continue; }
       let best = null;
       for (const e of employees) {
         if (n.position_id != null && !posOf.get(e.id)?.has(n.position_id)) continue;
         const c = ctx.get(e.id);
+        if (onLeave(c, date) || overlapsExisting(c, cand)) continue;
         if (unavailableFor(c.availabilities, cand)) continue;
-        if (errCount(c, cand) > baseErrors.get(e.id)) continue;
-        const planned = c.shifts.filter((x) => dateOf(x.start) >= week && dateOf(x.start) <= weekEnd).reduce((t, x) => t + workMin(x), 0);
+        const planned = plannedMin(c);
         const remaining = e.contract_hours * 60 - planned;
-        // score : volontaire déclaré > heures restantes au contrat > peu d'heures planifiées
-        const score = (availableFor(c.availabilities, cand) ? 100000 : 0) + remaining * 10 - planned / 100;
         if (remaining - workMin(cand) < -600) continue; // évite de dépasser le contrat de plus de 10h
-        if (!best || score > best.score) best = { e, c, score };
+        // Créneau du salarié collé à ce trou : on le prolonge plutôt que d'en créer un second
+        // (sauf s'il s'agit d'une préférence horaire, qu'on garde telle quelle)
+        const adj = c.shifts.find((x) => x.site_id === siteId && x.position_id === cand.position_id && (x.end === cand.start || x.start === cand.end));
+        const adjPref = adj && prefIds.has(adj.id);
+        let merged = null;
+        if (adj && !adjPref) {
+          const st = adj.start < cand.start ? adj.start : cand.start;
+          const en = adj.end > cand.end ? adj.end : cand.end;
+          const d2 = toMin(en) - toMin(st);
+          merged = { ...adj, start: st, end: en, break_minutes: Math.max(adj.break_minutes || 0, breakFor(d2)) };
+          const others = c.shifts.filter((x) => x.id !== adj.id);
+          const errs = checkUser([...others, merged], { rules, contractHours: c.user.contract_hours, leaves: c.leaves, availabilities: c.availabilities, from: week, to: weekEnd })
+            .filter((a) => a.severity === 'error').length;
+          if (errs > baseErrors.get(e.id)) merged = null;
+        }
+        if (!merged && errCount(c, cand) > baseErrors.get(e.id)) continue;
+        // priorité : volontaire déclaré, puis prolongation d'un créneau existant, puis heures restantes au contrat
+        const score = (availableFor(c.availabilities, cand) ? 100000 : 0) + (merged ? 50000 : 0) - (adjPref ? 50000 : 0)
+          + remaining * 10 - planned / 100;
+        if (!best || score > best.score) best = { e, c, score, merged, adj };
       }
       if (!best) {
-        unfilled.push({ need_id: n.id, date, start_time: n.start_time, end_time: n.end_time, position_id: n.position_id, missing });
-        break;
+        const missing = n.count - Math.min(...profile(needShifts(siteShifts, n, date).list, seg.a, seg.b).map((p) => p.n));
+        unfilled.push({ need_id: n.id, date, start_time: fromMin(seg.a).slice(11), end_time: fromMin(seg.b).slice(11), position_id: n.position_id, missing });
+        blocked.push(seg);
+        continue;
       }
-      const r = insert.run(siteId, best.e.id, n.position_id, s.start, s.end, n.break_minutes || 0);
-      const real = { ...cand, id: Number(r.lastInsertRowid), user_id: best.e.id };
-      best.c.shifts.push(real);
-      best.c.shifts.sort((a, b) => toMin(a.start) - toMin(b.start));
-      baseErrors.set(best.e.id, errCount(best.c));
-      siteShifts.push(real);
-      created.push(real);
-      missing--;
+      if (best.merged) {
+        const m = best.merged;
+        db.prepare("UPDATE shifts SET start = ?, end = ?, break_minutes = ?, updated_at = datetime('now') WHERE id = ?").run(m.start, m.end, m.break_minutes, m.id);
+        for (const list of [best.c.shifts, siteShifts]) {
+          const i = list.findIndex((x) => x.id === m.id);
+          if (i >= 0) list[i] = { ...list[i], start: m.start, end: m.end, break_minutes: m.break_minutes };
+        }
+        best.c.shifts.sort((a, b) => toMin(a.start) - toMin(b.start));
+        baseErrors.set(best.e.id, errCount(best.c));
+        if (!created.some((x) => x.id === m.id)) extended.add(m.id);
+      } else created.push(place(best.e, best.c, cand, ''));
     }
   }
-  return { created: created.length, unfilled };
+  return { created: created.length + preferred.length, preferred: preferred.length, extended: extended.size, skippedPrefs, unfilled };
 }
 
 export { weekday };

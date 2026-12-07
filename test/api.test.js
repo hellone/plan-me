@@ -114,3 +114,24 @@ test('parcours complet API', async () => {
     srv.close();
   }
 });
+
+test('génération : préférences horaires placées en premier, reste complété', async () => {
+  const { openDb } = await import('../src/db.js');
+  const { seedDemo } = await import('../src/seed.js');
+  const { generate, coverage } = await import('../src/planning.js');
+  const db = openDb(':memory:');
+  db.prepare("INSERT INTO users (name, email, password_hash, role, ical_token) VALUES ('A', 'a@x', 'x', 'admin', 't')").run();
+  seedDemo(db, 1);
+  const hugo = db.prepare("SELECT id FROM users WHERE name = 'Hugo Durand'").get().id;
+  const r = generate(db, 1, week);
+  assert.equal(r.preferred, 4);
+  const mon = db.prepare('SELECT * FROM shifts WHERE user_id = ? AND start LIKE ?').all(hugo, `${week}%`);
+  assert.equal(mon.length, 1);
+  assert.equal(mon[0].start.slice(11), '10:00');
+  assert.equal(mon[0].end.slice(11), '14:00');
+  // le besoin Caisse 10h-18h du lundi est couvert : 10h-14h par Hugo + 14h-18h par un autre salarié
+  const cov = coverage(db, 1, week);
+  assert.ok(cov.every((c) => c.covered >= c.required), JSON.stringify(cov.filter((c) => c.covered < c.required)));
+  const after = db.prepare("SELECT * FROM shifts WHERE site_id = 1 AND start = ? AND user_id <> ?").all(`${week}T14:00`, hugo);
+  assert.ok(after.some((s) => s.end.slice(11) === '18:00'));
+});

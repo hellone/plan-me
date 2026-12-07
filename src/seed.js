@@ -49,6 +49,10 @@ export function seedDemo(db, adminId) {
   av.run(ids[1], 'dispo', 5, null, '09:00', '20:00', 'Volontaire le samedi');
   av.run(ids[7], 'indispo', 0, null, '00:00', '12:00', '');
 
+  const pref = db.prepare('INSERT INTO preferences (user_id, site_id, position_id, weekday, start_time, end_time, note) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  for (const d of [0, 4]) pref.run(ids[3], s1, caisse, d, '10:00', '14:00', 'Préfère les matinées');
+  for (const d of [1, 3]) pref.run(ids[1], s1, vente, d, '14:00', '19:30', '');
+
   const nextMonday = addDays(mondayOf(new Date().toISOString().slice(0, 10)), 7);
   db.prepare("INSERT INTO leaves (user_id, type, start_date, end_date, comment, status) VALUES (?, 'Congés payés', ?, ?, 'Vacances', 'pending')")
     .run(ids[2], addDays(nextMonday, 7), addDays(nextMonday, 11));

@@ -354,11 +354,12 @@ export function createApp({
       WHERE s.user_id IN (${ph}) AND s.site_id <> ? AND s.start >= ? AND s.start < ?`).all(...userIds, siteId, week, end);
     const leaves = db.prepare(`SELECT * FROM leaves WHERE user_id IN (${ph}) AND status <> 'refused' AND end_date >= ? AND start_date < ?`).all(...userIds, week, end);
     const availabilities = db.prepare(`SELECT * FROM availabilities WHERE user_id IN (${ph})`).all(...userIds);
+    const preferences = db.prepare(`SELECT * FROM preferences WHERE user_id IN (${ph}) AND (site_id IS NULL OR site_id = ?)`).all(...userIds, siteId);
     return {
       week, site_id: siteId, staff: userIds,
       shifts: shifts.map(enrichShift),
       other_shifts: otherShifts.map(enrichShift),
-      leaves, availabilities,
+      leaves, availabilities, preferences,
       alerts: alertsForUsers(db, userIds, week, addDays(week, 6)),
       coverage: coverage(db, siteId, week),
     };
@@ -643,6 +644,35 @@ export function createApp({
     if (a.user_id !== req.user.id && !canManageUser(req.user, a.user_id)) fail(403, 'Non autorisé.');
     db.prepare('DELETE FROM availabilities WHERE id = ?').run(a.id);
     broadcast({ type: 'planning', site_ids: userSiteIds(a.user_id) });
+    return { ok: true };
+  }));
+
+  // ---------- Préférences horaires ----------
+  app.get('/api/preferences', wrap((req) => {
+    const uid = int(req.query.user) || req.user.id;
+    if (uid !== req.user.id && !canManageUser(req.user, uid)) fail(403, 'Non autorisé.');
+    return db.prepare('SELECT * FROM preferences WHERE user_id = ? ORDER BY weekday, start_time').all(uid);
+  }));
+  app.post('/api/preferences', wrap((req) => {
+    const b = req.body || {};
+    const uid = int(b.user_id) || req.user.id;
+    if (uid !== req.user.id && !canManageUser(req.user, uid)) fail(403, 'Non autorisé.');
+    if (!isTime(b.start_time) || !isTime(b.end_time) || b.start_time === b.end_time) fail(400, 'Horaires invalides.');
+    const days = Array.isArray(b.weekdays) ? b.weekdays.map(Number) : [int(b.weekday)];
+    if (!days.length || days.some((d) => !(d >= 0 && d <= 6))) fail(400, 'Choisissez au moins un jour.');
+    const siteId = int(b.site_id);
+    if (siteId && !userSiteIds(uid).includes(siteId)) fail(400, 'Ce salarié ne travaille pas sur ce site.');
+    const ins = db.prepare('INSERT INTO preferences (user_id, site_id, position_id, weekday, start_time, end_time, note) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    tx(db, () => { for (const d of days) ins.run(uid, siteId, int(b.position_id), d, b.start_time, b.end_time, String(b.note || '').slice(0, 200)); });
+    broadcast({ type: 'planning', site_ids: userSiteIds(uid) });
+    return { ok: true };
+  }));
+  app.delete('/api/preferences/:id', wrap((req) => {
+    const p = db.prepare('SELECT * FROM preferences WHERE id = ?').get(req.params.id);
+    if (!p) fail(404, 'Introuvable.');
+    if (p.user_id !== req.user.id && !canManageUser(req.user, p.user_id)) fail(403, 'Non autorisé.');
+    db.prepare('DELETE FROM preferences WHERE id = ?').run(p.id);
+    broadcast({ type: 'planning', site_ids: userSiteIds(p.user_id) });
     return { ok: true };
   }));
 
