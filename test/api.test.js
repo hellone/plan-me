@@ -149,3 +149,18 @@ test('génération : une préférence sans besoin correspondant est ignorée', a
   generate(db, 1, week);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM shifts WHERE start LIKE ?').get(`${addDays(week, 6)}%`).n, 0);
 });
+
+test('génération : un contrat à 0 h (gérant) n\'est jamais placé, le trou est remonté', async () => {
+  const { openDb } = await import('../src/db.js');
+  const { seedDemo } = await import('../src/seed.js');
+  const { generate } = await import('../src/planning.js');
+  const db = openDb(':memory:');
+  db.prepare("INSERT INTO users (name, email, password_hash, role, ical_token) VALUES ('A', 'a@x', 'x', 'admin', 't')").run();
+  seedDemo(db, 1);
+  db.prepare('UPDATE users SET contract_hours = 0 WHERE id = 1').run();
+  db.prepare("INSERT INTO needs (site_id, position_id, weekday, start_time, end_time, break_minutes, count) VALUES (1, NULL, 5, '23:00', '01:00', 0, 9)").run();
+  const r = generate(db, 1, week);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM shifts WHERE user_id = 1').get().n, 0);
+  const gap = r.unfilled.find((u) => u.start_time === '23:00');
+  assert.ok(gap && gap.start === `${addDays(week, 5)}T23:00` && gap.end === `${addDays(week, 6)}T01:00`, JSON.stringify(r.unfilled));
+});

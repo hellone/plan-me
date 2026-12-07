@@ -179,6 +179,7 @@ export function generate(db, siteId, week, { replaceDrafts = false } = {}) {
       if (dur < MIN_SEGMENT) { blocked.push(seg); continue; }
       let best = null;
       for (const e of employees) {
+        if (!(e.contract_hours > 0)) continue; // contrat à 0 h (ex. gérant) : jamais placé d'office, les trous lui sont proposés
         if (n.position_id != null && !posOf.get(e.id)?.has(n.position_id)) continue;
         const c = ctx.get(e.id);
         if (onLeave(c, date) || overlapsExisting(c, cand)) continue;
@@ -209,7 +210,7 @@ export function generate(db, siteId, week, { replaceDrafts = false } = {}) {
       }
       if (!best) {
         const missing = n.count - Math.min(...profile(needShifts(siteShifts, n, date).list, seg.a, seg.b).map((p) => p.n));
-        unfilled.push({ need_id: n.id, date, start_time: fromMin(seg.a).slice(11), end_time: fromMin(seg.b).slice(11), position_id: n.position_id, missing });
+        unfilled.push({ need_id: n.id, date, start: fromMin(seg.a), end: fromMin(seg.b), start_time: fromMin(seg.a).slice(11), end_time: fromMin(seg.b).slice(11), position_id: n.position_id, break_minutes: cand.break_minutes, missing });
         blocked.push(seg);
         continue;
       }

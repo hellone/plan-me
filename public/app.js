@@ -372,7 +372,7 @@ function drawPlanning() {
     const contract = (u.contract_hours || 0) * 60;
     const pct = contract ? Math.min(100, (total / contract) * 100) : 0;
     const cls = total > rules.maxWeeklyHours * 60 ? 'max' : contract && total > contract ? 'over' : '';
-    html += `<div class="ecell"><div class="name"><span class="dot" style="background:${esc(u.color)}"></span>${esc(u.name)}</div>
+    html += `<div class="ecell"><div class="name"><span class="dot" style="background:${esc(u.color)}"></span>${esc(u.name)}${isManagerRole(u) ? ' <span class="pill" style="font-size:11px;padding:0 6px">Gérant</span>' : ''}</div>
       <div class="hours">${fmtH(total)} / ${fmtH(contract)}${others.length ? ` <span title="Inclut les heures sur d'autres sites">(multi-site)</span>` : ''}</div>
       <div class="hbar"><i class="${cls}" style="width:${pct}%"></i></div></div>`;
     for (const d of days) {
@@ -538,6 +538,18 @@ async function shiftModal(s = {}) {
   }
 }
 
+const isManagerRole = (u) => u.role === 'admin' || u.role === 'manager';
+// Poste « Gérant » : créé à la première utilisation
+async function ensureGerantPosition() {
+  let p = state.ref.positions.find((x) => x.name.toLowerCase() === 'gérant');
+  if (!p) {
+    const r = await api('POST', 'api/positions', { name: 'Gérant', color: '#1f2a44' });
+    await loadRef();
+    p = posById(r.id);
+  }
+  return p?.id ?? null;
+}
+
 async function generateModal() {
   const r = await modal({
     title: 'Génération automatique',
@@ -550,11 +562,40 @@ async function generateModal() {
   if (!r) return;
   await refreshPlanning();
   if (r.unfilled.length) {
+    // Le gérant (manager / admin) peut reprendre lui-même les trous, sans tenir compte de son contrat
+    const onSite = state.planning.staff.map(userById).filter((u) => u && isManagerRole(u));
+    const managers = onSite.length ? onSite : state.ref.users.filter((u) => u.active && isManagerRole(u));
+    const def = managers.find((u) => u.id === state.me.id) || managers[0];
     await modal({
-      title: `${r.created} créneau(x) créé(s)`, submit: '',
-      body: `${r.unfilled.length ? `<p>Certains besoins n'ont pas pu être couverts (aucun salarié compatible sans enfreindre une règle) :</p>
-      <table class="list"><tbody>${r.unfilled.map((u) => `<tr><td>${dLong(u.date)}</td><td>${u.start_time}–${u.end_time}</td><td>${esc(posById(u.position_id)?.name || '')}</td><td>manque ${u.missing}</td></tr>`).join('')}</tbody></table>
-      <p class="muted small">Vous pouvez les ajouter manuellement dans la ligne « À pourvoir ».</p>` : ''}`,
+      title: `${r.created} créneau(x) créé(s)`, submit: managers.length ? 'Ajouter au gérant' : '', wide: true,
+      body: `<p>Certains besoins n'ont pas pu être couverts (aucun salarié compatible sans enfreindre une règle).${managers.length ? ' Cochez ceux que le gérant prend lui-même :' : ''}</p>
+      <table class="list"><tbody>${r.unfilled.map((u, i) => `<tr>
+        ${managers.length ? `<td style="width:30px"><input type="checkbox" name="take" value="${i}" checked></td>` : ''}
+        <td>${dLong(u.date)}</td><td>${u.start_time}–${u.end_time}</td><td>${esc(posById(u.position_id)?.name || 'Tout poste')}</td><td>manque ${u.missing}</td></tr>`).join('')}
+        <tr class="hidden"><td><input type="checkbox" name="take" value=""></td></tr></tbody></table>
+      ${managers.length > 1 ? `<div class="field" style="margin-top:12px"><label>Gérant</label><select name="manager">${managers.map((m) => `<option value="${m.id}" ${m.id === def.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>`
+        : managers.length ? `<input type="hidden" name="manager" value="${def.id}"><p class="muted small">Les créneaux cochés seront ajoutés à ${esc(def.name)} (Gérant), en brouillon.</p>` : ''}
+      <p class="muted small">Sinon, vous pouvez les ajouter manuellement dans la ligne « À pourvoir ».</p>`,
+      onSubmit: async (d) => {
+        const picked = (d.take || []).filter((x) => x !== '').map((i) => r.unfilled[Number(i)]);
+        if (!picked.length) return true;
+        const gerantPos = await ensureGerantPosition();
+        await refreshPlanning();
+        const mid = Number(d.manager);
+        const mine = [...state.planning.shifts, ...(state.planning.other_shifts || [])].filter((s) => s.user_id === mid);
+        const busy = (u) => mine.some((s) => s.start < u.end && s.end > u.start);
+        const skipped = picked.filter(busy);
+        for (const u of picked.filter((x) => !busy(x))) {
+          await api('POST', 'api/shifts', {
+            site_id: state.siteId, user_id: Number(d.manager), date: u.start.slice(0, 10), start_time: u.start.slice(11), end_time: u.end.slice(11),
+            break_minutes: u.break_minutes || 0, position_id: u.position_id ?? gerantPos, note: '',
+          });
+        }
+        const added = picked.length - skipped.length;
+        toast(`${added} créneau(x) ajouté(s) au gérant.${skipped.length ? ` ${skipped.length} ignoré(s) : le gérant travaille déjà sur ces horaires.` : ''}`, skipped.length && !added ? 'error' : undefined);
+        await refreshPlanning();
+        return true;
+      },
     });
   } else toast(`${r.created} créneau(x) créé(s). Tous les besoins sont couverts.`);
 }
