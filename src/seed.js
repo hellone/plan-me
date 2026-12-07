@@ -10,12 +10,14 @@ export function seedDemo(db, adminId) {
   const vente = pos('Vente', '#3b82f6');
   const caisse = pos('Caisse', '#f59e0b');
   const reserve = pos('Réserve', '#10b981');
+  const gerant = db.prepare("SELECT id FROM positions WHERE lower(name) IN ('gérant', 'gerant')").get()?.id ?? pos('Gérant', '#1f2a44');
+  db.prepare('INSERT OR IGNORE INTO user_positions (user_id, position_id) VALUES (?, ?)').run(adminId, gerant);
   db.prepare('INSERT INTO user_sites (user_id, site_id) VALUES (?, ?), (?, ?)').run(adminId, s1, adminId, s2);
 
   const pw = hashPassword('demo1234');
   const colors = ['#ef4444', '#8b5cf6', '#0ea5e9', '#14b8a6', '#f97316', '#ec4899', '#84cc16', '#6366f1'];
   const people = [
-    ['Camille Martin', 'manager', 39, [s1], [vente, caisse, reserve]],
+    ['Camille Martin', 'manager', 39, [s1], [vente, caisse, reserve, gerant]],
     ['Lucas Bernard', 'employee', 35, [s1], [vente, caisse]],
     ['Emma Petit', 'employee', 35, [s1, s2], [vente, reserve]],
     ['Hugo Durand', 'employee', 24, [s1], [caisse]],

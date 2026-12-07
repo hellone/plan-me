@@ -134,6 +134,10 @@ export function openDb(file) {
     value TEXT NOT NULL
   );
   `);
+  // Le poste « Gérant » figure toujours dans la liste des postes
+  if (!db.prepare("SELECT 1 FROM positions WHERE lower(name) IN ('gérant', 'gerant')").get()) {
+    db.prepare("INSERT INTO positions (name, color) VALUES ('Gérant', '#1f2a44')").run();
+  }
   return db;
 }
 

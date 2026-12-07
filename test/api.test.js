@@ -164,3 +164,9 @@ test('génération : un contrat à 0 h (gérant) n\'est jamais placé, le trou e
   const gap = r.unfilled.find((u) => u.start_time === '23:00');
   assert.ok(gap && gap.start === `${addDays(week, 5)}T23:00` && gap.end === `${addDays(week, 6)}T01:00`, JSON.stringify(r.unfilled));
 });
+
+test('le poste « Gérant » figure toujours dans les postes', async () => {
+  const { openDb } = await import('../src/db.js');
+  const db = openDb(':memory:');
+  assert.deepEqual(db.prepare('SELECT name FROM positions').all().map((p) => p.name), ['Gérant']);
+});
