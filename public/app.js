@@ -372,7 +372,7 @@ function drawPlanning() {
     const contract = (u.contract_hours || 0) * 60;
     const pct = contract ? Math.min(100, (total / contract) * 100) : 0;
     const cls = total > rules.maxWeeklyHours * 60 ? 'max' : contract && total > contract ? 'over' : '';
-    html += `<div class="ecell"><div class="name"><span class="dot" style="background:${esc(u.color)}"></span>${esc(u.name)}${u.exempt ? ' <span class="pill" style="font-size:11px;padding:0 6px">Gérant</span>' : ''}</div>
+    html += `<div class="ecell"><div class="name"><span class="dot" style="background:${esc(u.color)}"></span>${esc(u.name)}${isGerant(u) ? ' <span class="pill" style="font-size:11px;padding:0 6px">Gérant</span>' : ''}</div>
       <div class="hours">${fmtH(total)} / ${fmtH(contract)}${others.length ? ` <span title="Inclut les heures sur d'autres sites">(multi-site)</span>` : ''}</div>
       <div class="hbar"><i class="${cls}" style="width:${pct}%"></i></div></div>`;
     for (const d of days) {
@@ -539,6 +539,9 @@ async function shiftModal(s = {}) {
 }
 
 const isManagerRole = (u) => u.role === 'admin' || u.role === 'manager';
+// Gérant = coché « Non salarié (gérant) » ou titulaire du poste « Gérant » (le rôle manager ne suffit pas)
+const gerantPosId = () => state.ref.positions.find((p) => ['gérant', 'gerant'].includes(p.name.toLowerCase()))?.id;
+const isGerant = (u) => !!u && (!!u.exempt || (gerantPosId() != null && (u.position_ids || []).includes(gerantPosId())));
 // Poste « Gérant » : créé à la première utilisation
 async function ensureGerantPosition() {
   let p = state.ref.positions.find((x) => x.name.toLowerCase() === 'gérant');
@@ -564,10 +567,9 @@ async function generateModal() {
   if (r.unfilled.length) {
     // Le gérant (manager / admin) peut reprendre lui-même les trous, sans tenir compte de son contrat
     // non salariés (gérants) d'abord, puis managers/admins
-    const rank = (u) => (u.exempt ? 0 : 1);
-    const onSite = state.planning.staff.map(userById).filter((u) => u && (u.exempt || isManagerRole(u)));
-    const managers = (onSite.length ? onSite : state.ref.users.filter((u) => u.active && (u.exempt || isManagerRole(u)))).sort((a, b) => rank(a) - rank(b));
-    const def = managers.find((u) => u.exempt) || managers.find((u) => u.id === state.me.id) || managers[0];
+    const onSite = state.planning.staff.map(userById).filter(isGerant);
+    const managers = onSite.length ? onSite : state.ref.users.filter((u) => u.active && isGerant(u));
+    const def = managers.find((u) => u.id === state.me.id) || managers[0];
     await modal({
       title: `${r.created} créneau(x) créé(s)`, submit: managers.length ? 'Ajouter au gérant' : '', wide: true,
       body: `<p>Certains besoins n'ont pas pu être couverts (aucun salarié compatible sans enfreindre une règle).${managers.length ? ' Cochez ceux que le gérant prend lui-même :' : ''}</p>
