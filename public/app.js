@@ -372,7 +372,7 @@ function drawPlanning() {
     const contract = (u.contract_hours || 0) * 60;
     const pct = contract ? Math.min(100, (total / contract) * 100) : 0;
     const cls = total > rules.maxWeeklyHours * 60 ? 'max' : contract && total > contract ? 'over' : '';
-    html += `<div class="ecell"><div class="name"><span class="dot" style="background:${esc(u.color)}"></span>${esc(u.name)}${isManagerRole(u) ? ' <span class="pill" style="font-size:11px;padding:0 6px">Gérant</span>' : ''}</div>
+    html += `<div class="ecell"><div class="name"><span class="dot" style="background:${esc(u.color)}"></span>${esc(u.name)}${u.exempt ? ' <span class="pill" style="font-size:11px;padding:0 6px">Gérant</span>' : ''}</div>
       <div class="hours">${fmtH(total)} / ${fmtH(contract)}${others.length ? ` <span title="Inclut les heures sur d'autres sites">(multi-site)</span>` : ''}</div>
       <div class="hbar"><i class="${cls}" style="width:${pct}%"></i></div></div>`;
     for (const d of days) {
@@ -563,9 +563,11 @@ async function generateModal() {
   await refreshPlanning();
   if (r.unfilled.length) {
     // Le gérant (manager / admin) peut reprendre lui-même les trous, sans tenir compte de son contrat
-    const onSite = state.planning.staff.map(userById).filter((u) => u && isManagerRole(u));
-    const managers = onSite.length ? onSite : state.ref.users.filter((u) => u.active && isManagerRole(u));
-    const def = managers.find((u) => u.id === state.me.id) || managers[0];
+    // non salariés (gérants) d'abord, puis managers/admins
+    const rank = (u) => (u.exempt ? 0 : 1);
+    const onSite = state.planning.staff.map(userById).filter((u) => u && (u.exempt || isManagerRole(u)));
+    const managers = (onSite.length ? onSite : state.ref.users.filter((u) => u.active && (u.exempt || isManagerRole(u)))).sort((a, b) => rank(a) - rank(b));
+    const def = managers.find((u) => u.exempt) || managers.find((u) => u.id === state.me.id) || managers[0];
     await modal({
       title: `${r.created} créneau(x) créé(s)`, submit: managers.length ? 'Ajouter au gérant' : '', wide: true,
       body: `<p>Certains besoins n'ont pas pu être couverts (aucun salarié compatible sans enfreindre une règle).${managers.length ? ' Cochez ceux que le gérant prend lui-même :' : ''}</p>
@@ -761,6 +763,7 @@ async function userModal(u = null) {
       <div class="field"><label>Sites</label><div class="checks">${sites.map((s) => `<label><input type="checkbox" name="site_ids" value="${s.id}" ${u.site_ids?.includes(s.id) ? 'checked' : ''}>${esc(s.name)}</label>`).join('') || '<span class="muted">Créez d\'abord un site.</span>'}<input type="checkbox" name="site_ids" value="" class="hidden"></div></div>
       <div class="field"><label>Postes maîtrisés</label><div class="checks">${state.ref.positions.map((p) => `<label><input type="checkbox" name="position_ids" value="${p.id}" ${u.position_ids?.includes(p.id) ? 'checked' : ''}>${esc(p.name)}</label>`).join('') || '<span class="muted">Aucun poste défini.</span>'}<input type="checkbox" name="position_ids" value="" class="hidden"></div></div>
       <div class="field"><label>${isNew ? 'Mot de passe initial (8 caractères min.)' : 'Nouveau mot de passe (laisser vide pour ne pas changer)'}</label><input type="text" name="password" autocomplete="off" ${isNew ? 'required minlength="8"' : ''}></div>
+      <div class="checks field"><label><input type="checkbox" name="exempt" ${u.exempt ? 'checked' : ''}> Non salarié (gérant) : exempté des règles légales (repos, durées max, heures au contrat)</label></div>
       ${isNew ? '' : `<div class="checks field"><label><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Compte actif</label></div>
         <h3>Préférences horaires <button type="button" class="sm" id="add-pref">＋ Ajouter</button></h3>
         <p class="muted small" style="margin-top:0">Simples souhaits, utilisés par la génération automatique quand un besoin correspond.</p>${prefList(prefs)}

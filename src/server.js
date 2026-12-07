@@ -70,7 +70,7 @@ export function createApp({
   const requireSite = (req, siteId) => { if (!canManageSite(req.user, siteId)) fail(403, 'Site non autorisé.'); };
 
   const publicUser = (u) => ({
-    id: u.id, name: u.name, email: u.email, role: u.role, contract_hours: u.contract_hours, color: u.color,
+    id: u.id, name: u.name, email: u.email, role: u.role, contract_hours: u.contract_hours, color: u.color, exempt: !!u.exempt,
     phone: u.phone, active: !!u.active,
     site_ids: userSiteIds(u.id),
     position_ids: db.prepare('SELECT position_id FROM user_positions WHERE user_id = ?').all(u.id).map((r) => r.position_id),
@@ -290,14 +290,14 @@ export function createApp({
 
   app.post('/api/users', wrap((req) => {
     requireManager(req);
-    const { name, email, password, role = 'employee', contract_hours = 35, color = '#4f7cff', phone = '', site_ids = [], position_ids = [] } = req.body || {};
+    const { name, email, password, role = 'employee', contract_hours = 35, color = '#4f7cff', phone = '', site_ids = [], position_ids = [], exempt = false } = req.body || {};
     if (!name || !email) fail(400, 'Nom et e-mail requis.');
     if (!password || password.length < 8) fail(400, 'Mot de passe initial de 8 caractères minimum.');
     checkRole(req, role);
     if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) fail(400, 'E-mail déjà utilisé.');
     const id = tx(db, () => {
-      const r = db.prepare(`INSERT INTO users (name, email, password_hash, role, contract_hours, color, phone, ical_token)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(name, email, hashPassword(password), role, Number(contract_hours) || 0, color, phone, randomToken(18));
+      const r = db.prepare(`INSERT INTO users (name, email, password_hash, role, contract_hours, color, phone, ical_token, exempt)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(name, email, hashPassword(password), role, Number(contract_hours) || 0, color, phone, randomToken(18), exempt ? 1 : 0);
       const uid = Number(r.lastInsertRowid);
       saveUserLinks(req, uid, site_ids, position_ids);
       return uid;
@@ -318,9 +318,9 @@ export function createApp({
     if (uid === req.user.id && role !== u.role) fail(400, 'Vous ne pouvez pas changer votre propre rôle.');
     if (b.email && b.email !== u.email && db.prepare('SELECT 1 FROM users WHERE email = ? AND id <> ?').get(b.email, uid)) fail(400, 'E-mail déjà utilisé.');
     tx(db, () => {
-      db.prepare(`UPDATE users SET name = ?, email = ?, role = ?, contract_hours = ?, color = ?, phone = ?, active = ? WHERE id = ?`)
+      db.prepare(`UPDATE users SET name = ?, email = ?, role = ?, contract_hours = ?, color = ?, phone = ?, active = ?, exempt = ? WHERE id = ?`)
         .run(b.name ?? u.name, b.email ?? u.email, role, Number(b.contract_hours ?? u.contract_hours) || 0, b.color ?? u.color,
-          b.phone ?? u.phone, b.active === undefined ? u.active : (b.active ? 1 : 0), uid);
+          b.phone ?? u.phone, b.active === undefined ? u.active : (b.active ? 1 : 0), b.exempt === undefined ? u.exempt : (b.exempt ? 1 : 0), uid);
       if (b.password) {
         if (b.password.length < 8) fail(400, 'Mot de passe de 8 caractères minimum.');
         db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(b.password), uid);

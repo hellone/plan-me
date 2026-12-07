@@ -5,7 +5,7 @@ import { addDays, dateOf, slot, toMin, weekday, workMin, fromMin } from './util.
 const MIN_SEGMENT = 60; // durée minimale d'un créneau créé pour combler un trou (minutes)
 
 export function userContext(db, userId, from, to) {
-  const user = db.prepare('SELECT id, contract_hours FROM users WHERE id = ?').get(userId);
+  const user = db.prepare('SELECT id, contract_hours, exempt FROM users WHERE id = ?').get(userId);
   const shifts = db.prepare(`SELECT id, site_id, user_id, position_id, start, end, break_minutes FROM shifts
     WHERE user_id = ? AND start >= ? AND start < ? ORDER BY start`).all(userId, addDays(from, -8), addDays(to, 9));
   const leaves = db.prepare(`SELECT start_date, end_date, type FROM leaves
@@ -19,7 +19,7 @@ export function alertsForUsers(db, userIds, from, to) {
   const out = [];
   for (const uid of new Set(userIds.filter(Boolean))) {
     const c = userContext(db, uid, from, to);
-    if (!c.user) continue;
+    if (!c.user || c.user.exempt) continue; // non salarié : aucune règle légale
     for (const a of checkUser(c.shifts, { rules, contractHours: c.user.contract_hours, leaves: c.leaves, availabilities: c.availabilities, from, to })) {
       out.push({ ...a, user_id: uid });
     }
@@ -108,7 +108,7 @@ export function generate(db, siteId, week, { replaceDrafts = false } = {}) {
     VALUES (?, ?, ?, ?, ?, ?, ?, 0)`);
 
   let tmpId = -1;
-  const errCount = (c, extra) => checkUser(extra ? [...c.shifts, extra] : c.shifts, {
+  const errCount = (c, extra) => c.user.exempt ? 0 : checkUser(extra ? [...c.shifts, extra] : c.shifts, {
     rules, contractHours: c.user.contract_hours, leaves: c.leaves, availabilities: c.availabilities, from: week, to: weekEnd,
   }).filter((a) => a.severity === 'error').length;
   const baseErrors = new Map([...ctx].map(([id, c]) => [id, errCount(c)]));
@@ -198,7 +198,7 @@ export function generate(db, siteId, week, { replaceDrafts = false } = {}) {
           const d2 = toMin(en) - toMin(st);
           merged = { ...adj, start: st, end: en, break_minutes: Math.max(adj.break_minutes || 0, breakFor(d2)) };
           const others = c.shifts.filter((x) => x.id !== adj.id);
-          const errs = checkUser([...others, merged], { rules, contractHours: c.user.contract_hours, leaves: c.leaves, availabilities: c.availabilities, from: week, to: weekEnd })
+          const errs = c.user.exempt ? 0 : checkUser([...others, merged], { rules, contractHours: c.user.contract_hours, leaves: c.leaves, availabilities: c.availabilities, from: week, to: weekEnd })
             .filter((a) => a.severity === 'error').length;
           if (errs > baseErrors.get(e.id)) merged = null;
         }

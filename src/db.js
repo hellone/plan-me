@@ -134,6 +134,11 @@ export function openDb(file) {
     value TEXT NOT NULL
   );
   `);
+  // Non salarié (gérant) : exempté des règles légales. À l'ajout de la colonne, les admins/managers à 0 h le deviennent.
+  if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'exempt')) {
+    db.exec('ALTER TABLE users ADD COLUMN exempt INTEGER NOT NULL DEFAULT 0');
+    db.exec("UPDATE users SET exempt = 1 WHERE contract_hours = 0 AND role IN ('admin', 'manager')");
+  }
   // Le poste « Gérant » figure toujours dans la liste des postes
   if (!db.prepare("SELECT 1 FROM positions WHERE lower(name) IN ('gérant', 'gerant')").get()) {
     db.prepare("INSERT INTO positions (name, color) VALUES ('Gérant', '#1f2a44')").run();

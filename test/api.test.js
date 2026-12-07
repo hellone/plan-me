@@ -170,3 +170,16 @@ test('le poste « Gérant » figure toujours dans les postes', async () => {
   const db = openDb(':memory:');
   assert.deepEqual(db.prepare('SELECT name FROM positions').all().map((p) => p.name), ['Gérant']);
 });
+
+test('non salarié (gérant) : aucune alerte légale, colonne migrée', async () => {
+  const { openDb } = await import('../src/db.js');
+  const { alertsForUsers } = await import('../src/planning.js');
+  const db = openDb(':memory:');
+  db.prepare("INSERT INTO users (name, email, password_hash, role, ical_token, contract_hours) VALUES ('G', 'g@x', 'x', 'admin', 't', 0)").run();
+  db.prepare("INSERT INTO sites (name) VALUES ('S')").run();
+  // 23h-01h puis 08h-12h : repos de 7h seulement
+  db.prepare(`INSERT INTO shifts (site_id, user_id, start, end) VALUES (1, 1, ?, ?), (1, 1, ?, ?)`).run(`${week}T23:00`, `${addDays(week, 1)}T01:00`, `${addDays(week, 1)}T08:00`, `${addDays(week, 1)}T12:00`);
+  assert.ok(alertsForUsers(db, [1], week, addDays(week, 6)).length > 0);
+  db.prepare('UPDATE users SET exempt = 1 WHERE id = 1').run();
+  assert.equal(alertsForUsers(db, [1], week, addDays(week, 6)).length, 0);
+});
