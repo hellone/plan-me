@@ -135,3 +135,17 @@ test('génération : préférences horaires placées en premier, reste complét�
   const after = db.prepare("SELECT * FROM shifts WHERE site_id = 1 AND start = ? AND user_id <> ?").all(`${week}T14:00`, hugo);
   assert.ok(after.some((s) => s.end.slice(11) === '18:00'));
 });
+
+test('génération : une préférence sans besoin correspondant est ignorée', async () => {
+  const { openDb } = await import('../src/db.js');
+  const { seedDemo } = await import('../src/seed.js');
+  const { generate } = await import('../src/planning.js');
+  const db = openDb(':memory:');
+  db.prepare("INSERT INTO users (name, email, password_hash, role, ical_token) VALUES ('A', 'a@x', 'x', 'admin', 't')").run();
+  seedDemo(db, 1);
+  const lucas = db.prepare("SELECT id FROM users WHERE name = 'Lucas Bernard'").get().id;
+  // dimanche soir : aucun besoin défini ce jour-là
+  db.prepare("INSERT INTO preferences (user_id, site_id, weekday, start_time, end_time) VALUES (?, 1, 6, '19:00', '22:00')").run(lucas);
+  generate(db, 1, week);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM shifts WHERE start LIKE ?').get(`${addDays(week, 6)}%`).n, 0);
+});

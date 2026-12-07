@@ -132,31 +132,33 @@ export function generate(db, siteId, week, { replaceDrafts = false } = {}) {
   };
 
   // ---- 1. Préférences horaires ----
+  // Une préférence n'est qu'un souhait : elle n'est utilisée que là où un besoin reste à couvrir
+  // (sur un poste du salarié), et seulement si aucune règle n'est enfreinte. Sinon on l'ignore.
   const prefs = db.prepare(`SELECT * FROM preferences WHERE (site_id = ? OR site_id IS NULL) ORDER BY weekday, start_time`).all(siteId);
   const preferred = [];
-  const skippedPrefs = [];
   for (const p of prefs) {
     const e = employees.find((x) => x.id === p.user_id);
     if (!e) continue;
     const c = ctx.get(e.id);
     const date = addDays(week, p.weekday);
+    if (onLeave(c, date)) continue;
     const s = slot(date, p.start_time, p.end_time);
-    // poste : celui de la préférence, sinon un poste du salarié demandé ce jour-là sur ces horaires, sinon son premier poste
-    let position = p.position_id;
-    if (position == null) {
-      const mine = posOf.get(e.id) || new Set();
-      const n = needs.find((x) => x.weekday === p.weekday && x.position_id != null && mine.has(x.position_id)
-        && toMin(slot(date, x.start_time, x.end_time).start) < toMin(s.end) && toMin(slot(date, x.start_time, x.end_time).end) > toMin(s.start));
-      position = n?.position_id ?? [...mine][0] ?? null;
+    const ps = toMin(s.start), pe = toMin(s.end);
+    const mine = posOf.get(e.id) || new Set();
+    for (const n of needs) {
+      if (n.weekday !== p.weekday) continue;
+      if (p.position_id != null ? n.position_id !== p.position_id : (n.position_id != null && !mine.has(n.position_id))) continue;
+      const ns = slot(date, n.start_time, n.end_time);
+      for (const seg of deficits(siteShifts, n, date)) {
+        const a = Math.max(seg.a, ps), b = Math.min(seg.b, pe);
+        if (b - a < MIN_SEGMENT) continue;
+        const cand = { id: tmpId--, site_id: siteId, position_id: n.position_id, start: fromMin(a), end: fromMin(b), break_minutes: 0 };
+        cand.break_minutes = breakFor(b - a, n.break_minutes || 0, toMin(ns.end) - toMin(ns.start));
+        if (overlapsExisting(c, cand) || unavailableFor(c.availabilities, cand)) continue;
+        if (errCount(c, cand) > baseErrors.get(e.id)) continue;
+        preferred.push(place(e, c, cand, ''));
+      }
     }
-    const dur = toMin(s.end) - toMin(s.start);
-    const cand = { id: tmpId--, site_id: siteId, position_id: position, start: s.start, end: s.end, break_minutes: breakFor(dur) };
-    const skip = (reason) => skippedPrefs.push({ user_id: e.id, date, start_time: p.start_time, end_time: p.end_time, reason });
-    if (onLeave(c, date)) { skip('absence'); continue; }
-    if (overlapsExisting(c, cand)) continue; // déjà planifié sur ce créneau (ou sur un autre site)
-    if (unavailableFor(c.availabilities, cand)) { skip('indisponibilité déclarée'); continue; }
-    if (errCount(c, cand) > baseErrors.get(e.id)) { skip('règle légale'); continue; }
-    preferred.push(place(e, c, cand, 'Préférence horaire'));
   }
 
   // ---- 2. Besoins restant à couvrir ----
@@ -224,7 +226,7 @@ export function generate(db, siteId, week, { replaceDrafts = false } = {}) {
       } else created.push(place(best.e, best.c, cand, ''));
     }
   }
-  return { created: created.length + preferred.length, preferred: preferred.length, extended: extended.size, skippedPrefs, unfilled };
+  return { created: created.length + preferred.length, preferred: preferred.length, extended: extended.size, unfilled };
 }
 
 export { weekday };

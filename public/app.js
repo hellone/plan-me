@@ -385,7 +385,6 @@ function drawPlanning() {
         ${leave ? `<span class="tag leave ${leave.status}">${leave.status === 'pending' ? '⏳ ' : ''}${esc(leave.type)}</span>` : ''}
         ${unav.map((a) => `<span class="tag unav" title="${esc(a.note)}">Indispo ${full(a) ? 'journée' : `${a.start_time}–${a.end_time}`}</span>`).join('')}
         ${dispo.map((a) => `<span class="tag dispo" title="${esc(a.note)}">Dispo ${full(a) ? 'journée' : `${a.start_time}–${a.end_time}`}</span>`).join('')}
-        ${(p.preferences || []).filter((x) => x.user_id === u.id && x.weekday === weekdayOf(d)).map((x) => `<span class="tag pref" title="Préférence horaire${x.note ? ' : ' + esc(x.note) : ''}">★ ${x.start_time}–${x.end_time}</span>`).join('')}
         ${others.filter((s) => s.date === d).map((s) => `<span class="tag other">${s.start_time}–${s.end_time} · ${esc(s.site_name)}</span>`).join('')}
         ${shifts.filter((s) => s.user_id === u.id && s.date === d).map(shiftCard).join('')}
         <button class="add" title="Ajouter">＋</button></div>`;
@@ -542,7 +541,7 @@ async function shiftModal(s = {}) {
 async function generateModal() {
   const r = await modal({
     title: 'Génération automatique',
-    body: `<p>Place d'abord les <b>préférences horaires</b> des salariés, puis crée les créneaux manquants à partir des <a href="#/besoins">besoins</a> du site, en affectant les salariés
+    body: `<p>Crée les créneaux manquants (en tenant compte, quand c'est possible, des <b>préférences horaires</b> des salariés) à partir des <a href="#/besoins">besoins</a> du site, en affectant les salariés
       selon leurs postes, contrats, disponibilités, congés et les règles légales configurées. Les créneaux sont créés en <b>brouillon</b>.</p>
       <div class="checks"><label><input type="checkbox" name="replaceDrafts"> Remplacer les brouillons existants de la semaine</label></div>`,
     submit: 'Générer',
@@ -550,16 +549,14 @@ async function generateModal() {
   });
   if (!r) return;
   await refreshPlanning();
-  const prefNote = r.preferred ? ` dont ${r.preferred} sur des préférences horaires` : '';
-  if (r.unfilled.length || r.skippedPrefs?.length) {
+  if (r.unfilled.length) {
     await modal({
-      title: `${r.created} créneau(x) créé(s)${prefNote}`, submit: '',
+      title: `${r.created} créneau(x) créé(s)`, submit: '',
       body: `${r.unfilled.length ? `<p>Certains besoins n'ont pas pu être couverts (aucun salarié compatible sans enfreindre une règle) :</p>
       <table class="list"><tbody>${r.unfilled.map((u) => `<tr><td>${dLong(u.date)}</td><td>${u.start_time}–${u.end_time}</td><td>${esc(posById(u.position_id)?.name || '')}</td><td>manque ${u.missing}</td></tr>`).join('')}</tbody></table>
-      <p class="muted small">Vous pouvez les ajouter manuellement dans la ligne « À pourvoir ».</p>` : '<p>✅ Tous les besoins sont couverts.</p>'}
-      ${r.skippedPrefs?.length ? `<h3>Préférences non respectées</h3><table class="list"><tbody>${r.skippedPrefs.map((x) => `<tr><td>${esc(userName(x.user_id))}</td><td>${dLong(x.date)}</td><td>${x.start_time}–${x.end_time}</td><td class="muted">${esc(x.reason)}</td></tr>`).join('')}</tbody></table>` : ''}`,
+      <p class="muted small">Vous pouvez les ajouter manuellement dans la ligne « À pourvoir ».</p>` : ''}`,
     });
-  } else toast(`${r.created} créneau(x) créé(s)${prefNote}. Tous les besoins sont couverts.`);
+  } else toast(`${r.created} créneau(x) créé(s). Tous les besoins sont couverts.`);
 }
 
 async function templatesModal() {
@@ -725,7 +722,7 @@ async function userModal(u = null) {
       <div class="field"><label>${isNew ? 'Mot de passe initial (8 caractères min.)' : 'Nouveau mot de passe (laisser vide pour ne pas changer)'}</label><input type="text" name="password" autocomplete="off" ${isNew ? 'required minlength="8"' : ''}></div>
       ${isNew ? '' : `<div class="checks field"><label><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Compte actif</label></div>
         <h3>Préférences horaires <button type="button" class="sm" id="add-pref">＋ Ajouter</button></h3>
-        <p class="muted small" style="margin-top:0">Placées en priorité lors de la génération automatique ; le reste des heures est réparti ensuite.</p>${prefList(prefs)}
+        <p class="muted small" style="margin-top:0">Simples souhaits, utilisés par la génération automatique quand un besoin correspond.</p>${prefList(prefs)}
         <h3>Disponibilités déclarées</h3>${availList(avail, false)}`}`,
     extraButtons: !isNew && isAdmin() && u.id !== state.me.id ? '<button type="button" class="danger left" id="del-user">Supprimer</button>' : '',
     onOpen: (f, close) => {
@@ -927,7 +924,7 @@ async function prefModal(userId) {
   const sites = state.ref.sites.filter((s) => (u.site_ids || []).includes(s.id));
   return modal({
     title: 'Nouvelle préférence horaire',
-    body: `<p class="muted small">Ces horaires sont placés en priorité par la génération automatique ; le reste des heures du contrat est réparti ensuite selon les besoins.</p>
+    body: `<p class="muted small">Un simple souhait : la génération automatique utilise ces horaires quand un besoin correspond et qu'aucune règle n'est enfreinte, sinon elle les ignore.</p>
       <div class="field"><label>Jours</label><div class="checks">${DAYS.map((d, i) => `<label><input type="checkbox" name="weekdays" value="${i}">${d}</label>`).join('')}</div></div>
       <div class="grid2"><div class="field"><label>De</label><input type="time" name="start_time" value="10:00" required></div>
       <div class="field"><label>À</label><input type="time" name="end_time" value="14:00" required></div></div>
@@ -956,7 +953,7 @@ async function viewAvail(v) {
   const [list, prefs] = await Promise.all([api('GET', 'api/availabilities'), api('GET', 'api/preferences')]);
   v.innerHTML = `<div class="page-head"><div><h1>Mes disponibilités</h1><div class="muted small">Vos indisponibilités sont respectées par la génération automatique ; vos disponibilités vous rendent prioritaire.</div></div>
     <button class="primary" id="add-av">＋ Ajouter</button></div><div class="card">${availList(list)}</div>
-    <div class="page-head" style="margin-top:20px"><div><h2 style="margin:0">Mes préférences horaires</h2><div class="muted small">Les horaires où vous préférez travailler : ils sont placés en priorité dans le planning.</div></div>
+    <div class="page-head" style="margin-top:20px"><div><h2 style="margin:0">Mes préférences horaires</h2><div class="muted small">Les horaires où vous préférez travailler : pris en compte quand c'est possible.</div></div>
     <button id="add-pref">＋ Ajouter</button></div><div class="card">${prefList(prefs)}</div>`;
   bindPrefDelete(v, () => viewAvail(v));
   $('#add-pref', v).onclick = run(async () => { if (await prefModal(state.me.id)) viewAvail(v); });
